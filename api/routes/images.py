@@ -1,0 +1,160 @@
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from api.auth import get_current_user
+from api.services.dxf_export import generate_dxf
+from api.services.image_upload_service import handle_image_upload, handle_metadata_file
+from repositories.buildings_repository import get_buildings_by_image
+from utils.storage import  get_image_url
+from utils.supabase_client import supabase
+from api.schemas.image import (
+    ImageUploadResponse, ImageStatusResponse,
+    ImageListResponse, ImageFileResponse, MetadataManualRequest, MetadataSkipRequest
+)
+from repositories.images_repository import (
+     get_user_images, get_image_by_id
+)
+from api.services.image_upload_service import (
+    handle_metadata_manual,
+    handle_metadata_skip
+)
+
+
+router = APIRouter(prefix="/images", tags=["images"])
+
+# ============================================================
+# POST /api/images — رفع صورة جديدة
+# ============================================================
+
+@router.post("", response_model=ImageUploadResponse)
+async def upload_image(
+    file: UploadFile = File(...),
+    user=Depends(get_current_user)
+):
+    contents = await file.read()
+    return await handle_image_upload(contents, file.filename, user.id)
+
+
+# Option A — XML أو JSON
+@router.post("/{image_id}/metadata/file", response_model=ImageUploadResponse)
+async def provide_metadata_file(
+    image_id: str,
+    file: UploadFile = File(...),
+    user=Depends(get_current_user)
+):
+    file_contents = await file.read()
+    return await handle_metadata_file(image_id, user.id, file_contents, file.filename)
+
+
+# Option B — Manual timestamp
+@router.post("/{image_id}/metadata/manual", response_model=ImageUploadResponse)
+async def provide_metadata_manual(
+    image_id: str,
+    body: MetadataManualRequest,
+    user=Depends(get_current_user)
+):
+    return await handle_metadata_manual(image_id, user.id, body.timestamp)
+
+
+# Option C — Skip
+@router.post("/{image_id}/metadata/skip", response_model=ImageUploadResponse)
+async def skip_height_estimation(
+    image_id: str,
+    body: MetadataSkipRequest,
+    user=Depends(get_current_user)
+):
+    return await handle_metadata_skip(image_id, user.id, body.confirm_skip)
+
+
+# ============================================================
+# GET /api/images — قائمة صور المستخدم
+# ============================================================
+
+@router.get("", response_model=ImageListResponse)
+async def get_images(user=Depends(get_current_user)):
+    images = await get_user_images(user.id)
+    return ImageListResponse(images=images)
+
+
+# ============================================================
+# GET /api/images/{id}/status
+# ============================================================
+
+@router.get("/{image_id}/status", response_model=ImageStatusResponse)
+async def get_image_status(image_id: str, user=Depends(get_current_user)):
+    image = await get_image_by_id(image_id, user.id)
+    if not image:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    return ImageStatusResponse(
+        image_id=image["id"],
+        status=image["status"],
+        progress=image.get("progress", 0)
+    )
+
+
+# ============================================================
+# GET /api/images/{id}/results
+# ============================================================
+
+@router.get("/{image_id}/results")
+async def get_image_results(image_id: str, user=Depends(get_current_user)):
+    image = await get_image_by_id(image_id, user.id)
+    if not image:
+        raise HTTPException(status_code=404, detail="Image not found")
+    if image["status"] not in ("completed",):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Analysis not completed yet. Current status: {image['status']}"
+        )
+
+
+    buildings = await get_buildings_by_image(image_id)
+    metrics   = supabase.table("analysis_metrics").select("*").eq(
+        "image_id", image_id
+    ).single().execute()
+
+    return {
+        "metrics":   metrics.data if metrics.data else {},
+        "buildings": buildings,
+        "skip_height_estimation": image.get("skip_height_estimation", False)
+    }
+
+
+# ============================================================
+# GET /api/images/{id}/file
+# ============================================================
+
+# @router.get("/{image_id}/file", response_model=ImageFileResponse)
+# async def get_image_file(image_id: str, user=Depends(get_current_user)):
+#     image = await get_image_by_id(image_id, user.id)
+#     if not image:
+#         raise HTTPException(status_code=404, detail="Image not found")
+
+#     url = await get_image_url(image["image_path"])
+#     return ImageFileResponse(
+#         image_url=url,
+#         original_width=image.get("original_width", 0),
+#         original_height=image.get("original_height", 0)
+#     )
+
+
+# ============================================================
+# GET /api/images/{id}/export/dxf
+# ============================================================
+
+# @router.get("/{image_id}/export/dxf")
+# async def export_dxf(image_id: str, user=Depends(get_current_user)):
+   
+#     image = await get_image_by_id(image_id, user.id)
+#     if not image:
+#         raise HTTPException(status_code=404, detail="Image not found")
+#     if image["status"] != "completed":
+#         raise HTTPException(status_code=400, detail="Analysis must be completed first.")
+
+#     dxf_stream = await generate_dxf(image_id)
+#     return StreamingResponse(
+#         dxf_stream,
+#         media_type="application/dxf",
+#         headers={"Content-Disposition": f"attachment; filename=urbaninsight_{image_id}.dxf"}
+#     )
+

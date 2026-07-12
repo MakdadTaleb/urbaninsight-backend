@@ -1,0 +1,61 @@
+# ── Python ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ── Virtual Environment ───────────────────────────────────
+venv/
+env/
+.venv/
+.env/
+
+# ── Environment Variables ─────────────────────────────────
+.env
+!.env.example
+
+# ── Models (كبيرة جداً — تنزل من Drive) ─────────────────
+models/
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+
+# ── IDE ───────────────────────────────────────────────────
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# ── OS ────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Logs ─────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Temp / Cache ──────────────────────────────────────────
+tmp/
+temp/
+.cache/
+*.tmp
+
+# ── Jupyter ───────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+# ── Celery ────────────────────────────────────────────────
+celerybeat-schedule
+celerybeat.pid
+
+# ── Docker ────────────────────────────────────────────────
+.dockerignore

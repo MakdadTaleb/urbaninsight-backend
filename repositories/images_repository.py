@@ -1,0 +1,124 @@
+import logging
+from typing import Optional
+
+from utils.supabase_client import supabase
+
+logger = logging.getLogger(__name__)
+
+
+async def create_image(
+    transform,
+    user_id:          str,
+    image_path:       str,
+    gsd:              float,
+    crs:              str,
+    lng:              float,
+    lat:              float,
+    captured_at:      Optional[str],
+    sun_azimuth:      Optional[float] = None,
+    sun_elevation:    Optional[float] = None,
+    original_width:   int = 0,
+    original_height:  int = 0,
+
+) -> dict:
+    try:
+        response = supabase.table("images").insert({
+            "user_id":                user_id,
+            "image_path":             image_path,
+            "gsd":                    gsd,
+            "crs":                    crs,
+            "captured_at":            captured_at,
+            "sun_azimuth":            sun_azimuth,
+            "sun_elevation":          sun_elevation,
+            "original_width":         original_width,
+            "original_height":        original_height,
+            "lng":                    lng,
+            "lat":                    lat,
+            "status":                 "processing",
+            "progress":               0,
+            "skip_height_estimation": False,
+            "transform":              transform
+        }).execute()
+
+        if not response.data:
+            raise Exception("No data returned from insert")
+
+        return response.data[0]
+
+    except Exception as e:
+        logger.error(f"create_image error: {e}")
+        raise
+
+
+async def get_user_images(user_id: str) -> list:
+    try:
+        response = supabase.table("images").select(
+            "id, status, gsd, captured_at, created_at, progress"
+        ).eq("user_id", user_id).order("created_at", desc=True).execute()
+        return response.data if response.data else []
+    except Exception as e:
+        logger.error(f"get_user_images error: {e}")
+        raise
+
+
+async def get_image_by_id(image_id: str, user_id: str) -> dict:
+    try:
+        response = supabase.table("images").select("*").eq(
+            "id", image_id
+        ).eq("user_id", user_id).single().execute()
+        return response.data if response.data else {}
+    except Exception as e:
+        logger.error(f"get_image_by_id error: {e}")
+        raise
+
+async def get_image_by_id_internal(image_id: str) -> dict:
+    try:
+        response = supabase.table("images").select("*").eq(
+            "id", image_id
+        ).single().execute()
+        return response.data if response.data else {}
+    except Exception as e:
+        logger.error(f"get_image_by_id_internal error: {e}")
+        raise
+
+async def update_image_status(image_id: str,status:   str, progress: int = 0) -> dict:
+    
+    try:
+        response = supabase.table("images").update({
+            "status":   status,
+            "progress": progress
+        }).eq("id", image_id).execute()
+
+        if not response.data:
+            raise Exception("No data returned from update")
+
+        return response.data[0]
+
+    except Exception as e:
+        logger.error(f"update_image_status error: {e}")
+        raise
+
+
+async def update_image_metadata(image_id: str, fields: dict) -> dict:
+    try:
+        response = supabase.table("images").update(fields).eq(
+            "id", image_id
+        ).execute()
+
+        if not response.data:
+            raise Exception("No data returned from update")
+
+        return response.data[0]
+
+    except Exception as e:
+        logger.error(f"update_image_metadata error: {e}")
+        raise
+
+
+
+async def delete_image(image_id: str) -> None:
+    try:
+        supabase.table("images").delete().eq("id", image_id).execute()
+    except Exception as e:
+        logger.error(f"delete_image error: {e}")
+        raise

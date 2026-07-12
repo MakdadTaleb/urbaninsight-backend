@@ -1,0 +1,25 @@
+import logging
+from utils.supabase_client import supabase
+
+
+logger = logging.getLogger(__name__)
+
+async def save_land_use_results(
+    image_id:         str,
+    built_percentage: float,
+    green_percentage: float,
+    open_percentage:  float,
+    mask_path:        str,
+) -> None:
+    try:
+        supabase.table("land_use_results").insert({
+            "image_id":         image_id,
+            "built_percentage": built_percentage,
+            "green_percentage": green_percentage,
+            "open_percentage":  open_percentage,
+            "mask_path":        mask_path,
+        }).execute()
+        logger.info(f"land_use_results saved for image {image_id}")
+    except Exception as e:
+        logger.error(f"save_land_use_results error: {e}")
+        raise

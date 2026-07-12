@@ -1,0 +1,132 @@
+import io
+import logging
+from typing import Optional
+import numpy as np
+from celery import result
+from utils.solar import extract_solar
+import rasterio
+
+logger = logging.getLogger(__name__)
+
+MIN_GSD = 0  
+MAX_GSD = 5.0
+
+
+def validate_geotiff(contents: bytes) -> Optional[dict]:
+    """
+    يتحقق من صحة ملف GeoTIFF ويستخرج كل الـ metadata اللازمة.
+    يرجع dict أو None لو فشل التحقق الأساسي.
+    """
+    try:
+        with rasterio.open(io.BytesIO(contents)) as src:
+
+            # 1. التحقق من CRS
+            if src.crs is None:
+                logger.warning("validate_geotiff: no CRS found")
+                return {
+                    "valid": False,
+                    "error_code": "NO_CRS",
+                    "detail": "File has no coordinate reference system."
+                }
+                        
+            logger.info(f"validate_geotiff: CRS={src.crs.to_string()}")
+
+            # 2. استخراج GSD
+            gsd = _extract_gsd(src)
+            if gsd is None:
+                logger.warning("validate_geotiff: could not compute GSD")
+                return {
+                    "valid": False, 
+                    "error_code": "GSD_UNREADABLE",
+                    "detail": "Could not extract GSD from transform."
+                }
+                        
+            logger.info(f"validate_geotiff: GSD={gsd}m")
+
+            if not (MIN_GSD <= gsd <= MAX_GSD):
+                logger.warning(
+                    f"validate_geotiff: GSD={gsd}m out of range "
+                    f"[{MIN_GSD}, {MAX_GSD}]"
+                )
+                return {
+                    "valid": False,
+                    "error_code": "GSD_OUT_OF_RANGE", 
+                    "detail": f"GSD={gsd}m — must be between {MIN_GSD}m and {MAX_GSD}m."
+                }
+
+            # 3. استخراج Solar angles من solar.py
+            solar = extract_solar(src)
+
+            # 4. تجميع النتيجة
+            result = {
+                "gsd":             gsd,
+                "crs":             src.crs.to_string(),
+                "width":           src.width,
+                "height":          src.height,
+                "transform":       list(src.transform)[:6],
+                "band_count":      src.count,
+                "sun_azimuth":     solar.get("sun_azimuth"),
+                "sun_elevation":   solar.get("sun_elevation"),
+                "captured_at":     solar.get("captured_at"),
+                "lng":             solar.get("lng"),
+                "lat":             solar.get("lat"),
+                "solar_available": (
+                    solar.get("sun_azimuth") is not None
+                    and solar.get("sun_elevation") is not None
+                ),
+                "hitl_required":   False,
+            }
+
+            if not result["solar_available"]:
+                result["hitl_required"] = True
+                logger.info(
+                    "validate_geotiff: solar angles missing — "
+                    "HITL will be triggered"
+                )
+
+        return {"valid": True, **result}
+    
+    except rasterio.errors.RasterioIOError as e:
+        logger.warning(f"validate_geotiff: invalid raster file — {e}")
+        return None
+    except Exception as e:
+        logger.error(f"validate_geotiff error: {e}")
+        return None
+
+
+def _extract_gsd(src) -> Optional[float]:
+    """
+    يستخرج GSD بالمتر من الـ affine transform.
+    لو CRS جغرافي (درجات) يحوّل لمتر تلقائياً.
+    """
+    try:
+        logger.info(f"_extract_gsd: transform={src.transform}")
+        pixel_x = abs(src.transform.a)
+        pixel_y = abs(src.transform.e)
+
+        logger.info(f"_extract_gsd: transform_a={src.transform.a}, transform_e={src.transform.e}")
+
+        if src.crs and src.crs.is_geographic:
+            pixel_x = pixel_x * 111_320
+            pixel_y = pixel_y * 111_320
+
+        return round((pixel_x + pixel_y) / 2, 4)
+
+    except Exception as e:
+        logger.error(f"_extract_gsd error: {e}")
+        return None
+    
+
+# utils/geo.py
+def load_image_array(image_bytes: bytes) -> np.ndarray:
+    """
+    يقرأ GeoTIFF من bytes ويرجع RGB float32 خام.
+    لا يطبق أي normalization — كل pipeline مسؤول عن normalizationه.
+    """
+    with rasterio.open(io.BytesIO(image_bytes)) as src:
+        if src.count >= 3:
+            img = src.read([1, 2, 3]).transpose(1, 2, 0)
+        else:
+            band = src.read(1)
+            img = np.stack([band, band, band], axis=-1)
+    return img.astype(np.float32)
