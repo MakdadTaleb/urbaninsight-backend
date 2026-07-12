@@ -63,7 +63,7 @@ JWT_SECRET=...
 
 نزّل مجلد `models` كاملاً من Google Drive:
 
-🔗 **[رابط الموديلات — Google Drive](https://drive.google.com/drive/folders/YOUR_FOLDER_ID)**
+🔗 **[رابط الموديلات — Google Drive](https://drive.google.com/drive/folders/1skQDwm6oULfin2wY5lkgKWqzYNKZLSPY)**
 
 بعد التنزيل، ضع المجلد مباشرة بجذر المشروع بهذا الشكل بالضبط:
 
