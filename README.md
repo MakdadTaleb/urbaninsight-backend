@@ -20,7 +20,7 @@
 ### 1. استنساخ المشروع
 
 ```powershell
-git clone https://github.com/YOUR_ORG/urbaninsight-backend.git
+git clone https://github.com/MakdadTaleb/urbaninsight-backend.git
 cd urbaninsight-backend
 ```
 
@@ -48,7 +48,7 @@ pip install -r requirements.txt
 copy .env.example .env
 ```
 
-افتح `.env` وأضف القيم التالية (اطلبها من مكدد):
+افتح `.env` وأضف القيم التالية:
 
 ```
 SUPABASE_URL=https://...
@@ -78,8 +78,6 @@ urbaninsight-backend/
 └── ...
 ```
 
-> ⚠️ المجلد `models/` مستبعد من Git عمداً لأن حجمه كبير.
-> لا ترفعه على GitHub.
 
 ---
 
@@ -89,7 +87,7 @@ urbaninsight-backend/
 uvicorn main:app --reload --port 8000
 ```
 
-عند النجاح ستشوف:
+عند النجاح سترى:
 
 ```
 INFO:     Uvicorn running on http://127.0.0.1:8000
@@ -106,7 +104,7 @@ INFO:     Application startup complete.
 http://localhost:8000/docs
 ```
 
-يجب أن تشوف Swagger UI بكل الـ endpoints.
+يجب أن ترى Swagger UI بكل الـ endpoints.
 
 ---
 
