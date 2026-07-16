@@ -2,7 +2,7 @@ import rasterio
 import matplotlib.pyplot as plt
 import numpy as np
 
-with rasterio.open("E:/Downloads/RGB-PanSharpen_AOI_3_Paris_img41.tif") as src:
+with rasterio.open("C:/Users/Lenovo/Desktop/RGB-PanSharpen_AOI_2_Vegas_img4.tif") as src:
     print(f"CRS: {src.crs}")
     print(f"Size: {src.width}x{src.height}")
     print(f"Bands: {src.count}")
@@ -29,3 +29,35 @@ with rasterio.open("E:/Downloads/RGB-PanSharpen_AOI_3_Paris_img41.tif") as src:
     plt.title("TIFF Preview (matching pipeline normalize)")
     plt.axis("off")
     plt.show()
+
+# test_yolo.py
+# import rasterio
+# import numpy as np
+# from ml.yolo.runner import run_yolo
+# from utils.geo import load_image_array
+
+# IMG_PATH = "C:/Users/Lenovo/Desktop/RGB-PanSharpen_AOI_2_Vegas_img4.tif"
+
+# with rasterio.open(IMG_PATH) as src:
+#     print(f"CRS: {src.crs}")
+#     print(f"res: {src.res}")          # الـ resolution الخام
+#     print(f"dtype: {src.dtypes}")
+#     print(f"size: {src.width}x{src.height}")
+
+# with rasterio.open(IMG_PATH) as src:
+#     image_bytes = open(IMG_PATH, "rb").read()
+#     meta = {
+#         "gsd": src.res[0] * 111_320,
+#         "crs": str(src.crs),
+#         "transform": src.transform,
+#         "sun_azimuth": None,
+#         "sun_elevation": None,
+#         "skip_height_estimation": True,
+#     }
+
+# image_raw = load_image_array(image_bytes)
+# buildings = run_yolo(image_raw, meta)
+
+# print(f"✅ buildings detected: {len(buildings)}")
+# for b in buildings[:3]:
+#     print(f"  - conf={b['detection_confidence']} | area={b['footprint_area_m2']}m²")

@@ -17,9 +17,10 @@ class ImageStatusResponse(BaseModel):
 
 
 class ImageListItem(BaseModel):
-    id:         str
-    status:     str
-    gsd:        Optional[float] = None
+    id:          str
+    status:      str
+    image_url:   Optional[str] = None  
+    gsd:         Optional[float] = None
     captured_at: Optional[str]  = None
     created_at:  Optional[str]  = None
 

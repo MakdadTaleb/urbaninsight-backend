@@ -2,13 +2,19 @@ import logging
 from fastapi import HTTPException
 from utils.geo import validate_geotiff
 from utils.solar import parse_json_metadata, parse_xml_metadata
-from utils.storage import upload_geotiff, delete_file
-from repositories.images_repository import create_image, delete_image, update_image_metadata, update_image_status , get_image_by_id
+from utils.storage import geotiff_to_rgb_thumbnail, upload_geotiff, delete_file
+from repositories.images_repository import (
+    create_image, delete_image, update_image_metadata,
+    update_image_status, get_image_by_id,
+    update_image_thumbnail,
+)
 from workers.analysis_worker import process_image_task
-from services.analysis import process_image
+from api.services.analysis import process_image
 from api.schemas.image import ImageUploadResponse
 from utils.solar import _parse_datetime_string
 from pysolar.solar import get_altitude, get_azimuth
+from utils.geo import load_image_array
+from utils.storage import geotiff_to_rgb_thumbnail, upload_thumbnail
 import asyncio
 
 
@@ -147,9 +153,15 @@ async def handle_image_upload(
         #   أول كتابة — Storage 
         image_path = await _upload_file(contents, filename, user_id)
 
+        image_raw       = load_image_array(contents)
+        thumbnail_bytes = geotiff_to_rgb_thumbnail(image_raw)
+
         # ── المرحلة الثالثة: ثاني كتابة — DB 
         # لو فشلت نحذف الملف من Storage
         image = await _save_image_record(user_id, image_path, meta)
+        
+        thumbnail_path = await upload_thumbnail(thumbnail_bytes, image["id"])
+        await update_image_thumbnail(image["id"], thumbnail_path)
 
         # ── المرحلة الرابعة: HITL check 
         if meta["hitl_required"]:
@@ -162,7 +174,7 @@ async def handle_image_upload(
             )
 
         # ── المرحلة الخامسة: ابدأ الـ pipeline 
-        process_image_task.delay(image["id"])
+        #process_image_task.delay(image["id"])
 
         return ImageUploadResponse(
             image_id=image["id"],
@@ -360,7 +372,7 @@ async def handle_metadata_skip(
         "status": "processing",
     })
 
-    asyncio.create_task(process_image(image_id))
+    #asyncio.create_task(process_image(image_id))
 
     return ImageUploadResponse(
         image_id=image_id,

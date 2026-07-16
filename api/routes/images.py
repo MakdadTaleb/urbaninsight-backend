@@ -4,10 +4,10 @@ from api.auth import get_current_user
 from api.services.dxf_export import generate_dxf
 from api.services.image_upload_service import handle_image_upload, handle_metadata_file
 from repositories.buildings_repository import get_buildings_by_image
-from utils.storage import  get_image_url
+from utils.storage import  get_image_url, get_signed_url
 from utils.supabase_client import supabase
 from api.schemas.image import (
-    ImageUploadResponse, ImageStatusResponse,
+    ImageListItem, ImageUploadResponse, ImageStatusResponse,
     ImageListResponse, ImageFileResponse, MetadataManualRequest, MetadataSkipRequest
 )
 from repositories.images_repository import (
@@ -70,9 +70,25 @@ async def skip_height_estimation(
 # ============================================================
 
 @router.get("", response_model=ImageListResponse)
-async def get_images(user=Depends(get_current_user)):
+
+async def get_images(user=Depends(get_current_user)) -> ImageListResponse:
+
     images = await get_user_images(user.id)
-    return ImageListResponse(images=images)
+    
+    items = []
+    for img in images:
+        items.append(ImageListItem(
+            id         = img["id"],
+            status     = img["status"],
+            image_url  =  (
+            get_signed_url(img["thumbnail_path"], expires_in=86400)
+            if img.get("thumbnail_path") else None
+            ), 
+            gsd         = img.get("gsd"),
+            captured_at = img.get("captured_at"),
+            created_at  = img.get("created_at"),
+        ))
+    return ImageListResponse(images=items)
 
 
 # ============================================================

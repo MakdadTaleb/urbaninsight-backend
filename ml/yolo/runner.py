@@ -25,7 +25,7 @@ def get_pipeline() -> UrbanInsightPipeline:
             tile_size      = 640,
             overlap        = 0.25,
             conf           = CONF_THRESHOLD,
-            color_transfer = True,
+            color_transfer = False,
             device         = "cpu",  
         )
         logger.info("YOLOv8 pipeline loaded")

@@ -1,4 +1,3 @@
-from curses import meta
 import json
 import logging
 from affine import Affine
@@ -21,10 +20,12 @@ async def process_image(image_id: str):
 
         image_bytes, image_raw, meta = await _prepare_pipeline_data(image_id)
 
-        buildings, land_use_result = await asyncio.gather(
-            run_building_detection(image_id, image_raw, meta),
-            run_land_use_segmentation(image_id, image_raw, meta),
-        )
+        # buildings, land_use_result = await asyncio.gather(
+        #     run_building_detection(image_id, image_raw, meta),
+        #     run_land_use_segmentation(image_id, image_raw, meta),
+        # )
+        buildings = await run_building_detection(image_id, image_raw, meta),
+        
         await update_image_status(image_id, "processing", progress=45)
 
         # FR-5, FR-6, FR-8 لاحقاً...
@@ -285,7 +286,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
     image_array = load_image_array(image_bytes)
 
     meta = {
-        "gsd":                    image["gsd"],
+        "gsd":                    image["gsd"] ,
         "crs":                    image["crs"],
         "transform":              Affine(*image["transform"]),
         "sun_azimuth":            image.get("sun_azimuth"),

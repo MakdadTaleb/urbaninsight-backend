@@ -53,7 +53,7 @@ async def create_image(
 async def get_user_images(user_id: str) -> list:
     try:
         response = supabase.table("images").select(
-            "id, status, gsd, captured_at, created_at, progress"
+            "id, thumbnail_path, status, gsd, captured_at, created_at, progress"
         ).eq("user_id", user_id).order("created_at", desc=True).execute()
         return response.data if response.data else []
     except Exception as e:
@@ -122,3 +122,9 @@ async def delete_image(image_id: str) -> None:
     except Exception as e:
         logger.error(f"delete_image error: {e}")
         raise
+
+
+async def update_image_thumbnail(image_id: str, thumbnail_path: str) -> None:
+    supabase.table("images").update({
+        "thumbnail_path": thumbnail_path
+    }).eq("id", image_id).execute()
