@@ -1,10 +1,4 @@
-"""
-UrbanInsight — FR-4 Runner
-يُستدعى من api/services/analysis.py
 
-المدخل : image_raw (np.ndarray float32 RGB خام من load_image_array)
-المخرج : dict جاهز للـ analysis.py (percentages + mask_png_bytes + mask np.ndarray)
-"""
 
 import logging
 from typing import Optional
@@ -21,6 +15,7 @@ from ml.segformer.pipeline import (
 )
 from rasterio.features import shapes
 from rasterio.crs import CRS
+from pyproj import Transformer
 import json
 
 logger = logging.getLogger(__name__)
@@ -53,24 +48,7 @@ def get_pipeline() -> SegmentationPipeline:
 
 
 def run_land_use(image_raw: np.ndarray) -> dict:
-    """
-    الدالة الرئيسية — تُستدعى من analysis.py
-
-    image_raw : np.ndarray float32 RGB خام (من load_image_array)
-
-    يرجع:
-    {
-        "land_use_mask":     np.ndarray uint8 [H,W] — في memory فقط، للـ FR-5/6
-        "built_percentage":  float,
-        "green_percentage":  float,
-        "open_percentage":   float,
-        "mask_png_bytes":    bytes  — PNG ملون للرفع على Storage
-        "image_shape":       (H, W),
-        "inference_time_ms": float,
-    }
-
-    ملاحظة: لا يكتب في DB ولا Storage — مسؤولية analysis.py
-    """
+    
     pipeline = get_pipeline()
     result   = pipeline.predict(image_raw)
 
@@ -139,12 +117,9 @@ def _encode_mask_to_png(pipeline: SegmentationPipeline, mask: np.ndarray) -> byt
 
 def mask_to_geojson(
     mask:      np.ndarray,
-    transform, # Affine transform من meta
+    transform,
+    crs:       str = None,   
 ) -> dict:
-    """
-    يحوّل land use mask → GeoJSON FeatureCollection بـ lat/lng حقيقية.
-    كل منطقة متجاورة من نفس الفئة تصبح Polygon مستقل.
-    """
 
 
     features = []
@@ -152,6 +127,15 @@ def mask_to_geojson(
         value = int(value)
         if value == IGNORE_INDEX:
             continue
+
+        # تحويل للـ WGS84 لو مش geographic أصلاً
+        if crs:
+            src_crs = CRS.from_string(crs)
+            if not src_crs.is_geographic:
+                transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
+                coords = geom["coordinates"]
+                geom["coordinates"] = _transform_coords(coords, transformer)
+
         features.append({
             "type": "Feature",
             "geometry": geom,
@@ -161,7 +145,33 @@ def mask_to_geojson(
             }
         })
 
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _transform_coords(coords, transformer):
+
+    """يحوّل إحداثيات GeoJSON بشكل recursive (يدعم Polygon + MultiPolygon)."""
+    if isinstance(coords[0], (int, float)):
+        x, y = transformer.transform(coords[0], coords[1])
+        return [x, y]
+    return [_transform_coords(c, transformer) for c in coords]
+
+def compute_land_use_areas(
+    mask:            np.ndarray,
+    built_percentage: float,
+    green_percentage: float,
+    open_percentage:  float,
+    gsd:             float,
+) -> dict:
+    """
+    يحسب المساحة الفعلية بالمتر المربع لكل فئة.
+    مسؤولية واحدة: حساب فقط، لا inference ولا DB.
+    """
+    pixel_area_m2 = gsd ** 2
+    total_pixels  = mask.size
+
     return {
-        "type": "FeatureCollection",
-        "features": features,
+        "built_m2": round((built_percentage / 100) * total_pixels * pixel_area_m2, 2),
+        "green_m2": round((green_percentage / 100) * total_pixels * pixel_area_m2, 2),
+        "open_m2":  round((open_percentage  / 100) * total_pixels * pixel_area_m2, 2),
     }

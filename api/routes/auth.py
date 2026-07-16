@@ -2,8 +2,10 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from utils.supabase_client import supabase
 from api.auth import get_current_user
+import logging
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 
 class AuthRequest(BaseModel):
@@ -18,12 +20,14 @@ async def register(request: AuthRequest):
             "email": request.email,
             "password": request.password
         })
+        logger.info(f"register: success | email={request.email}")
         return {
             "message": "Registration successful.",
             "user": response.user.email
         }
     except Exception as e:
-        raise HTTPException(status_code=400, detail="Registration failed") from e
+        logger.error(f"register: failed | email={request.email} | error={e}")
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/login")
@@ -33,18 +37,22 @@ async def login(request: AuthRequest):
             "email": request.email,
             "password": request.password
         })
+        logger.info(f"login: success | email={request.email}")
         return {
             "access_token": response.session.access_token,
             "token_type": "bearer"
         }
     except Exception as e:
-        raise HTTPException(status_code=401, detail="Invalid credentials") from e
+        logger.error(f"login: failed | email={request.email} | error={e}")
+        raise HTTPException(status_code=401, detail=str(e))
 
 
 @router.post("/logout")
 async def logout(user=Depends(get_current_user)):
     try:
         supabase.auth.sign_out()
+        logger.info(f"logout: success | user={user.get('email')}")
         return {"message": "Logged out successfully."}
     except Exception as e:
-        raise HTTPException(status_code=400, detail="Logout failed") from e
+        logger.error(f"logout: failed | error={e}")
+        raise HTTPException(status_code=400, detail=str(e))

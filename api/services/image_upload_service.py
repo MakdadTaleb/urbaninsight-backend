@@ -372,7 +372,7 @@ async def handle_metadata_skip(
         "status": "processing",
     })
 
-    #asyncio.create_task(process_image(image_id))
+    asyncio.create_task(process_image(image_id))
 
     return ImageUploadResponse(
         image_id=image_id,

@@ -8,6 +8,7 @@ from utils.storage import upload_geojson, download_file
 from utils.geo import load_image_array
 from repositories.buildings_repository import insert_building_from_accumulator
 from repositories.images_repository import get_image_by_id_internal, update_image_status, update_image_status
+from ml.segformer.runner import run_land_use, mask_to_geojson, compute_land_use_areas
 import numpy as np
 import asyncio
 
@@ -24,18 +25,20 @@ async def process_image(image_id: str):
         #     run_building_detection(image_id, image_raw, meta),
         #     run_land_use_segmentation(image_id, image_raw, meta),
         # )
-        buildings = await run_building_detection(image_id, image_raw, meta),
-        
+        # buildings = await run_building_detection(image_id, image_raw, meta),
+
+        await run_land_use_segmentation(image_id, image_raw, meta),
+
         await update_image_status(image_id, "processing", progress=45)
 
         # FR-5, FR-6, FR-8 لاحقاً...
 
-        issues = collect_hitl_issues(buildings)
-        if issues:
-            await _save_hitl_issues(image_id, issues)
-            await update_image_status(image_id, "needs_review", progress=100)
-        else:
-            await update_image_status(image_id, "completed", progress=100)
+        # issues = collect_hitl_issues(buildings)
+        # if issues:
+        #     await _save_hitl_issues(image_id, issues)
+        #     await update_image_status(image_id, "needs_review", progress=100)
+        # else:
+        #     await update_image_status(image_id, "completed", progress=100)
 
     except Exception as e:
         logger.error(f"process_image error: {e}")
@@ -82,47 +85,46 @@ async def run_land_use_segmentation(
     meta:      dict,
 ) -> dict:
     """
-    FR-4 — SegFormer Land Use Segmentation
-    يرجع land_use_result dict فيه mask بالـ memory + مسار GeoJSON بالـ Storage
+    FR-4 orchestrator — يستدعي فقط، لا يحسب ولا يخزن مباشرة.
     """
-    from ml.segformer.runner import run_land_use, mask_to_geojson
-    from utils.storage import upload_geojson
 
     # 1. inference
     land_use_result = run_land_use(image_raw)
 
-    # 2. mask → GeoJSON polygons بـ lat/lng
-    geojson = mask_to_geojson(
-        land_use_result["land_use_mask"],
-        transform=meta["transform"],
+    # 2. حساب المساحات
+    areas = compute_land_use_areas(
+        mask             = land_use_result["land_use_mask"],
+        built_percentage = land_use_result["built_percentage"],
+        green_percentage = land_use_result["green_percentage"],
+        open_percentage  = land_use_result["open_percentage"],
+        gsd              = meta["gsd"],
     )
 
-    # 3. رفع GeoJSON على Storage
+    # 3. تحويل mask → GeoJSON
+    geojson       = mask_to_geojson(land_use_result["land_use_mask"], meta["transform"])
     geojson_bytes = json.dumps(geojson).encode("utf-8")
-    mask_path = await upload_geojson(
-        f"masks/landuse/{image_id}.geojson",
-        geojson_bytes,
-    )
+    mask_path     = await upload_geojson(f"masks/landuse/{image_id}.geojson", geojson_bytes)
 
-    land_use_result["mask_path"] = mask_path
-
-
+    # 4. حفظ بالـ DB
     await save_land_use_results(
         image_id         = image_id,
         built_percentage = land_use_result["built_percentage"],
         green_percentage = land_use_result["green_percentage"],
         open_percentage  = land_use_result["open_percentage"],
+        built_m2         = areas["built_m2"],
+        green_m2         = areas["green_m2"],
+        open_m2          = areas["open_m2"],
         mask_path        = mask_path,
     )
 
     logger.info(
-        f"run_land_use_segmentation: "
-        f"built={land_use_result['built_percentage']}% "
-        f"green={land_use_result['green_percentage']}% "
-        f"open={land_use_result['open_percentage']}%"
+        f"FR-4 done: built={land_use_result['built_percentage']}% ({areas['built_m2']}m²) | "
+        f"green={land_use_result['green_percentage']}% ({areas['green_m2']}m²) | "
+        f"open={land_use_result['open_percentage']}% ({areas['open_m2']}m²)"
     )
 
-    return land_use_result
+    # 5. أرجع كل شيء للـ pipeline (mask يبقى بالـ memory لـ FR-6)
+    return {**land_use_result, **areas, "mask_path": mask_path}
 
 
 
@@ -286,7 +288,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
     image_array = load_image_array(image_bytes)
 
     meta = {
-        "gsd":                    image["gsd"] ,
+        "gsd":                    image["gsd"] * 111_320,
         "crs":                    image["crs"],
         "transform":              Affine(*image["transform"]),
         "sun_azimuth":            image.get("sun_azimuth"),

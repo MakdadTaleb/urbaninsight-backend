@@ -318,8 +318,8 @@ class SegmentationPipeline:
         flips = [None]
         if self.cfg.use_tta:
             flips += [
-                lambda x: torch.flip(x, dims=[3]),
-                lambda x: torch.flip(x, dims=[2]),
+                lambda x, d=3: torch.flip(x, dims=[d]),
+                lambda x, d=2: torch.flip(x, dims=[d]),
             ]
 
         probs_sum: Optional[torch.Tensor] = None
