@@ -1,4 +1,6 @@
 import logging
+from typing import Optional
+
 from utils.supabase_client import supabase
 
 logger = logging.getLogger(__name__)
@@ -71,22 +73,29 @@ async def exclude_building(building_id: str) -> None:
         raise
 
 
+
 async def update_building_height(
-    building_id: str,
-    height_m:    float,
-    floors:      int,
-    confidence:  str,
-    source:      str = "auto"
+    building_id:      str,
+    shadow_length:    Optional[float],
+    height:           Optional[float],
+    floors:           Optional[int],
+    confidence_level: Optional[str],
+    status:           str,
 ) -> None:
-    """يُستخدم في FR-5 أو HITL لتحديث الارتفاع."""
+    """
+    يحفظ نتيجة FR-5 في جدول building_heights.
+    مسؤولية واحدة: كتابة DB فقط.
+    """
     try:
-        supabase.table("building_heights").upsert({
+        supabase.table("building_heights").insert({
             "building_id":    building_id,
-            "height":         height_m,
+            "shadow_length":  shadow_length,
+            "height":         height,
             "floors":         floors,
-            "confidence_level": confidence,
-            "status":         source,
+            "confidence_level": confidence_level,
+            "status":         status,
         }).execute()
+        logger.info(f"building_heights saved: {building_id} | h={height}m | status={status}")
     except Exception as e:
         logger.error(f"update_building_height error: {e}")
         raise

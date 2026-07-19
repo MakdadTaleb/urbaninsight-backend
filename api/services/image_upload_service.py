@@ -174,7 +174,7 @@ async def handle_image_upload(
             )
 
         # ── المرحلة الخامسة: ابدأ الـ pipeline 
-        #process_image_task.delay(image["id"])
+        asyncio.create_task(process_image(image["id"]))
 
         return ImageUploadResponse(
             image_id=image["id"],

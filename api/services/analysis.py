@@ -9,11 +9,16 @@ from utils.geo import load_image_array
 from repositories.buildings_repository import insert_building_from_accumulator
 from repositories.images_repository import get_image_by_id_internal, update_image_status, update_image_status
 from ml.segformer.runner import run_land_use, mask_to_geojson, compute_land_use_areas
+from ml.unet.runner import run_shadow_detection
+from ml.ray_casting.height_estimator import process_buildings_height
+from ml.unet.pipeline import ShadowPipeline
+from repositories.buildings_repository import update_building_height
 import numpy as np
 import asyncio
 
 
 logger = logging.getLogger(__name__)
+
 
 async def process_image(image_id: str):
     try:
@@ -21,60 +26,74 @@ async def process_image(image_id: str):
 
         image_bytes, image_raw, meta = await _prepare_pipeline_data(image_id)
 
-        # buildings, land_use_result = await asyncio.gather(
-        #     run_building_detection(image_id, image_raw, meta),
-        #     run_land_use_segmentation(image_id, image_raw, meta),
-        # )
-        # buildings = await run_building_detection(image_id, image_raw, meta),
+        # percentile normalize مرة واحدة — تستخدمها FSDNet وSegFormer
+        image_uint8 = _percentile_normalize(image_raw)
 
-        await run_land_use_segmentation(image_id, image_raw, meta),
+        # FR-2/3 (YOLO) و FR-4 (SegFormer) بالتوازي
+        buildings, land_use_result = await asyncio.gather(
+            run_building_detection(image_id, image_raw, meta),
+            run_land_use_segmentation(image_id, image_raw, meta),
+        )
 
-        await update_image_status(image_id, "processing", progress=45)
+        await update_image_status(image_id, "processing", progress=55)
 
-        # FR-5, FR-6, FR-8 لاحقاً...
+        # FR-5 — Shadow Detection + Ray Casting
+        buildings = await run_shadow_and_height(
+            image_id    = image_id,
+            image_uint8 = image_uint8,
+            buildings   = buildings,
+            meta        = meta,
+        )
+        await update_image_status(image_id, "processing", progress=75)
 
-        # issues = collect_hitl_issues(buildings)
-        # if issues:
-        #     await _save_hitl_issues(image_id, issues)
-        #     await update_image_status(image_id, "needs_review", progress=100)
-        # else:
-        #     await update_image_status(image_id, "completed", progress=100)
+        # FR-6, FR-8 — لاحقاً
+
+        #Collect HITL issues + تحديد الحالة النهائية
+        issues = collect_hitl_issues(buildings)
+        if issues:
+            await _save_hitl_issues(image_id, issues)
+            await update_image_status(image_id, "needs_review", progress=100)
+        else:
+            await update_image_status(image_id, "completed", progress=100)
 
     except Exception as e:
         logger.error(f"process_image error: {e}")
         await update_image_status(image_id, "failed", progress=0)
 
 
-
 async def run_building_detection(
     image_id:    str,
-    image_bytes: bytes,
+    image_raw:   np.ndarray,
     meta:        dict,
 ) -> list:
-    """
-    FR-2 + FR-3 — YOLOv8-seg
-    يرجع buildings list (Accumulator Pattern)
-    """
-
-    # 1. inference + merge + build accumulators
-    buildings = run_yolo(image_bytes, meta)
+    buildings = run_yolo(image_raw, meta)
     logger.info(f"run_building_detection: {len(buildings)} buildings for image {image_id}")
 
-    # 2. حفظ كل مبنى في DB + رفع GeoJSON على Storage
+    # ملف GeoJSON واحد لكل الصورة — geometry فقط + building_id
+    feature_collection = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry":   b["mask_geojson"],
+                "properties": {"building_id": b["building_id"]},
+            }
+            for b in buildings
+        ]
+    }
+
+    geojson_bytes = json.dumps(feature_collection).encode("utf-8")
+    buildings_geojson_path = await upload_geojson(
+        f"masks/buildings/{image_id}.geojson",
+        geojson_bytes,
+    )
+
+    # حفظ كل مبنى بالـ DB
     for building in buildings:
-
-        # رفع mask_geojson على Storage
-        geojson_bytes = json.dumps(building["mask_geojson"]).encode("utf-8")
-        mask_path = await upload_geojson(
-            f"masks/buildings/{building['building_id']}.geojson",
-            geojson_bytes
-        )
-
-        # حفظ المسار في الـ accumulator
-        building["mask_path"] = mask_path
-
-        # حفظ في DB
+        building["mask_path"] = buildings_geojson_path
         await insert_building_from_accumulator(image_id, building)
+
+    await update_image_status(image_id, "processing", progress=45)
 
     return buildings
 
@@ -101,7 +120,7 @@ async def run_land_use_segmentation(
     )
 
     # 3. تحويل mask → GeoJSON
-    geojson       = mask_to_geojson(land_use_result["land_use_mask"], meta["transform"])
+    geojson       = mask_to_geojson(land_use_result["land_use_mask"], meta["transform"], crs=meta["crs"] )
     geojson_bytes = json.dumps(geojson).encode("utf-8")
     mask_path     = await upload_geojson(f"masks/landuse/{image_id}.geojson", geojson_bytes)
 
@@ -127,6 +146,79 @@ async def run_land_use_segmentation(
     return {**land_use_result, **areas, "mask_path": mask_path}
 
 
+async def run_shadow_and_height(
+    image_id:   str,
+    image_uint8: np.ndarray,
+    buildings:  list,
+    meta:       dict,
+) -> list:
+
+    # ── 1. Shadow Detection ───────────────────────────────────
+    shadow_result = run_shadow_detection(image_uint8)
+
+    logger.info(
+        f"FR-5 shadow: {len(shadow_result.shadow_objects)} objects | "
+        f"{shadow_result.inference_time_ms:.0f}ms"
+    )
+
+    
+    # ── 2. Ray Casting → height لكل مبنى ─────────────────────
+    height_results = process_buildings_height(
+        buildings         = buildings,
+        shadow_mask       = shadow_result.binary_mask,
+        sun_azimuth_deg   = meta["sun_azimuth"],
+        sun_elevation_deg = meta["sun_elevation"],
+        gsd               = meta["gsd"],
+        skip_estimation   = meta.get("skip_height_estimation", False),
+    )
+
+    # ── 3. تحديث Accumulator + حفظ بـ DB ─────────────────────
+    height_map = {r.building_id: r for r in height_results}
+
+    for building in buildings:
+        bid    = building["building_id"]
+        result = height_map.get(bid)
+
+        if result is None:
+            # مبنى ما وصله ray casting (mask فشل مثلاً)
+            building["shadow_status"]     = "not_found"
+            building["height_m"]          = None
+            building["shadow_length_m"]   = None
+            building["floors"]            = None
+            building["height_confidence"] = None
+            continue
+
+        # تحديث Accumulator
+        building["shadow_status"]     = result.shadow_status
+        building["height_m"]          = result.height_m
+        building["shadow_length_m"]   = result.shadow_length_m
+        building["floors"]            = result.floors
+        building["height_confidence"] = result.height_confidence
+
+        # حفظ بـ DB — فقط لو فيه نتيجة (found أو implausible)
+        if result.height_m is not None:
+            await update_building_height(
+                building_id       = bid,
+                shadow_length     = result.shadow_length_m,
+                height            = result.height_m,
+                floors            = result.floors,
+                confidence_level  = result.height_confidence,
+                status            = result.shadow_status,
+            )
+
+    found      = sum(1 for b in buildings if b.get("shadow_status") == "found")
+    not_found  = sum(1 for b in buildings if b.get("shadow_status") == "not_found")
+    skipped    = sum(1 for b in buildings if b.get("shadow_status") == "skipped")
+    ambiguous  = sum(1 for b in buildings if b.get("shadow_status") == "ambiguous")
+    implausible= sum(1 for b in buildings if b.get("shadow_status") == "implausible")
+
+    logger.info(
+        f"FR-5 complete: found={found} | not_found={not_found} | "
+        f"ambiguous={ambiguous} | implausible={implausible} | "
+        f"skipped={skipped} | total={len(buildings)}"
+    )
+
+    return buildings
 
 
 
@@ -288,7 +380,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
     image_array = load_image_array(image_bytes)
 
     meta = {
-        "gsd":                    image["gsd"] * 111_320,
+        "gsd":                    image["gsd"],
         "crs":                    image["crs"],
         "transform":              Affine(*image["transform"]),
         "sun_azimuth":            image.get("sun_azimuth"),
@@ -297,6 +389,20 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
     }
     return image_bytes, image_array, meta
 
+def _percentile_normalize(img: np.ndarray) -> np.ndarray:
+    """float32 خام → uint8 مع استثناء nodata."""
+    if img.dtype == np.uint8:
+        return img
+    out = np.zeros_like(img, dtype=np.float32)
+    for i in range(img.shape[2]):
+        band    = img[:, :, i]
+        nonzero = band[band > 0]
+        if nonzero.size == 0:
+            out[:, :, i] = 0
+            continue
+        p2, p98 = np.percentile(nonzero, (2, 98))
+        out[:, :, i] = np.clip((band - p2) / max(p98 - p2, 1e-6) * 255, 0, 255)
+    return out.astype(np.uint8)
 
 async def _save_hitl_issues(image_id: str, issues: list) -> None:
     for issue in issues:
@@ -309,12 +415,13 @@ async def _save_hitl_issues(image_id: str, issues: list) -> None:
         }).execute()
 
 
+
 def collect_hitl_issues(buildings: list) -> list:
     issues = []
     for b in buildings:
         bid = b["building_id"]
 
-        # FR-2 — ثقة منخفضة
+        # FR-2 — ثقة كشف منخفضة
         if b["detection_confidence"] < 0.60:
             issues.append({
                 "building_id": bid,
@@ -322,28 +429,31 @@ def collect_hitl_issues(buildings: list) -> list:
                 "type":        "low_detection_confidence",
             })
 
-        # FR-5 — shadow status (يُضاف لاحقاً)
-        if b.get("shadow_status") == "not_found":
+        # FR-5 — shadow issues
+        shadow_status = b.get("shadow_status")
+
+        if shadow_status == "not_found":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-5",
                 "type":        "no_shadow_found",
             })
-        elif b.get("shadow_status") == "ambiguous":
+        elif shadow_status == "ambiguous":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-5",
                 "type":        "ambiguous_shadow",
+                "candidates":  b.get("shadow_candidates"),
             })
-        elif b.get("shadow_status") == "implausible":
+        elif shadow_status == "implausible":
             issues.append({
-                "building_id": bid,
-                "fr":          "FR-5",
-                "type":        "implausible_height",
+                "building_id":   bid,
+                "fr":            "FR-5",
+                "type":          "implausible_height",
                 "current_height": b.get("height_m"),
             })
 
-        # FR-6 — ثقة وظيفة منخفضة
+        # FR-6 — ثقة وظيفة منخفضة (يُكتمل لاحقاً بعد FR-6)
         if b.get("function_confidence", 1.0) < 0.60:
             issues.append({
                 "building_id": bid,

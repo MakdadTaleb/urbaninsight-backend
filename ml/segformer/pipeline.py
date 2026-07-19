@@ -1,12 +1,3 @@
-"""
-UrbanInsight — SegFormer-B2 Land Cover Inference Pipeline
-FR-4 — Land Use Segmentation (Built-up / Green / Open)
-
-Model : SegFormer-B2 (nvidia/mit-b2)
-Input : np.ndarray float32 RGB خام (من load_image_array بـ utils/geo.py)
-Output: SegmentationResult (mask + percentages + timing)
-"""
-
 from __future__ import annotations
 
 import logging
@@ -23,7 +14,6 @@ from transformers import SegformerForSemanticSegmentation
 
 logger = logging.getLogger(__name__)
 
-# ── ثوابت من النوتبوك — لا تُغيَّر ──────────────────────────────────
 TRAIN_MEAN = np.array([0.4524, 0.4637, 0.3958], dtype=np.float32)
 TRAIN_STD  = np.array([0.1958, 0.1757, 0.1849], dtype=np.float32)
 
@@ -122,8 +112,8 @@ class ModelManager:
         checkpoint = torch.load(model_path, map_location=self.device, weights_only=False)
 
         model = SegformerForSemanticSegmentation.from_pretrained(
-            "nvidia/mit-b2",
-            num_labels=num_labels,
+            "models/segformer-b2-base",
+            num_labels=3,
             ignore_mismatched_sizes=True,
         )
 

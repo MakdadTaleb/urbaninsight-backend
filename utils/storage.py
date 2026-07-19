@@ -5,6 +5,7 @@ import os
 import cv2
 import numpy as np
 from io import BytesIO
+import asyncio
 
 BUCKET = os.getenv("STORAGE_BUCKET", "urbaninsight-images")
 
@@ -16,11 +17,15 @@ async def upload_geotiff(contents: bytes, filename: str, user_id: str) -> str:
         ext = filename.split(".")[-1]
         path = f"{user_id}/{uuid.uuid4()}.{ext}"
 
-        supabase.storage.from_(BUCKET).upload(
-            path=path,
-            file=contents,
-            file_options={"content-type": "image/tiff"}
-        )
+        def _do_upload():
+            supabase.storage.from_(BUCKET).upload(
+                path=path,
+                file=contents,
+                file_options={"content-type": "image/tiff"}
+            )
+
+        await asyncio.to_thread(_do_upload)
+        logger.info(f"upload_geotiff: uploaded {len(contents)/1024/1024:.1f}MB → {path}")
         return path
     except Exception as e:
         logger.error(f"upload_geotiff error: {str(e)}")
@@ -28,7 +33,10 @@ async def upload_geotiff(contents: bytes, filename: str, user_id: str) -> str:
 
 async def download_file(file_path: str) -> bytes:
     try:
-        response = supabase.storage.from_(BUCKET).download(file_path)
+        response = await asyncio.to_thread(
+            supabase.storage.from_(BUCKET).download, file_path
+        )
+        logger.info(f"download_file: {len(response)/1024/1024:.1f}MB ← {file_path}")
         return response
     except Exception as e:
         logger.error(f"download_file error: {e}")

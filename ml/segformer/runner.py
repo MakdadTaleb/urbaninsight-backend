@@ -1,5 +1,3 @@
-
-
 import logging
 from typing import Optional
 
@@ -32,7 +30,7 @@ def get_pipeline() -> SegmentationPipeline:
     if _pipeline is None:
         _manager = ModelManager(
             model_path=WEIGHTS_PATH,
-            device="auto",
+            device="cpu",
             dtype="float32",
             warmup=True,
         )
@@ -122,19 +120,26 @@ def mask_to_geojson(
 ) -> dict:
 
 
+    # rasterio.shapes يحتاج int32 — نحوّل مرة واحدة
+    mask_int32 = mask.astype(np.int32)
+
+    # نبني الـ transformer مرة واحدة خارج الحلقة
+    transformer = None
+    if crs:
+        src_crs = CRS.from_string(crs)
+        if not src_crs.is_geographic:
+            transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
+
     features = []
-    for geom, value in shapes(mask, transform=transform):
+    for geom, value in shapes(mask_int32, transform=transform):
         value = int(value)
         if value == IGNORE_INDEX:
             continue
 
         # تحويل للـ WGS84 لو مش geographic أصلاً
-        if crs:
-            src_crs = CRS.from_string(crs)
-            if not src_crs.is_geographic:
-                transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
-                coords = geom["coordinates"]
-                geom["coordinates"] = _transform_coords(coords, transformer)
+        if transformer:
+            coords = geom["coordinates"]
+            geom["coordinates"] = _transform_coords(coords, transformer)
 
         features.append({
             "type": "Feature",
@@ -149,11 +154,19 @@ def mask_to_geojson(
 
 
 def _transform_coords(coords, transformer):
-
-    """يحوّل إحداثيات GeoJSON بشكل recursive (يدعم Polygon + MultiPolygon)."""
-    if isinstance(coords[0], (int, float)):
+    """يحوّل إحداثيات GeoJSON بشكل recursive (يدعم Polygon + MultiPolygon).
+    
+    GeoJSON structure:
+      Point:        [x, y]
+      Ring:         [[x,y], [x,y], ...]
+      Polygon:      [ring, ring, ...]
+      MultiPolygon: [[ring,...], ...]
+    """
+    # نقطة واحدة — [x, y] — كلاهما أرقام
+    if len(coords) >= 2 and isinstance(coords[0], (int, float)) and isinstance(coords[1], (int, float)):
         x, y = transformer.transform(coords[0], coords[1])
         return [x, y]
+    # قائمة من قوائم — ندخل recursively
     return [_transform_coords(c, transformer) for c in coords]
 
 def compute_land_use_areas(

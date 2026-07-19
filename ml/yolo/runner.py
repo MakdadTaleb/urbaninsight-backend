@@ -1,5 +1,6 @@
 import logging
 import uuid
+import cv2
 import numpy as np
 from typing import Optional
 
@@ -97,6 +98,11 @@ def _build_accumulator(det: dict, meta: dict, img_w: int, img_h: int) -> Optiona
         # تحويل mask → GeoJSON
         mask_geojson = _mask_to_geojson(mask_px, meta)
 
+        # binary mask جاهز للـ FR-5 — نفس منطق النوتبوك
+        _pts   = np.array(mask_px, dtype=np.int32)
+        _bmask = np.zeros((img_h, img_w), dtype=np.uint8)
+        cv2.fillPoly(_bmask, [_pts], 1)
+
         return {
             # ── IDs ──────────────────────────────────────────
             "building_id":          str(uuid.uuid4()),
@@ -109,6 +115,7 @@ def _build_accumulator(det: dict, meta: dict, img_w: int, img_h: int) -> Optiona
 
             # ── mask كامل (للـ FR-5 و FR-6) ──────────────────
             "mask_px":              mask_px,  # np.array — لا يُحفظ في DB
+            "mask":                 _bmask,    # binary [H,W] — للـ FR-5 مباشرة
             "mask_geojson": mask_geojson,  # للـ Flutter والخريطة
 
             # ── centroid ─────────────────────────────────────
