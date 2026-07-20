@@ -89,7 +89,7 @@ async def refresh_token(refresh_token: str):
 async def logout(user=Depends(get_current_user)):
     try:
         supabase.auth.sign_out()
-        logger.info(f"logout: success | user={user.get('email')}")
+        logger.info("logout: success")
         return {"message": "Logged out successfully."}
     except Exception as e:
         logger.error(f"logout: failed | error={e}")

@@ -24,7 +24,7 @@ async def process_image(image_id: str):
     try:
         await update_image_status(image_id, "processing", progress=10)
 
-        image_bytes, image_raw, meta = await _prepare_pipeline_data(image_id)
+        image_raw, meta = await _prepare_pipeline_data(image_id)
 
         # percentile normalize مرة واحدة — تستخدمها FSDNet وSegFormer
         image_uint8 = _percentile_normalize(image_raw)
@@ -421,40 +421,41 @@ def collect_hitl_issues(buildings: list) -> list:
     for b in buildings:
         bid = b["building_id"]
 
-        # FR-2 — ثقة كشف منخفضة
-        if b["detection_confidence"] < 0.60:
+        # FR-2 — ثقة منخفضة
+        conf = b.get("detection_confidence")
+        if conf is not None and conf < 0.60:
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-2",
                 "type":        "low_detection_confidence",
             })
 
-        # FR-5 — shadow issues
-        shadow_status = b.get("shadow_status")
-
-        if shadow_status == "not_found":
+        # FR-5 — shadow status
+        shadow = b.get("shadow_status")
+        if shadow == "not_found":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-5",
                 "type":        "no_shadow_found",
             })
-        elif shadow_status == "ambiguous":
+        elif shadow == "ambiguous":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-5",
                 "type":        "ambiguous_shadow",
                 "candidates":  b.get("shadow_candidates"),
             })
-        elif shadow_status == "implausible":
+        elif shadow == "implausible":
             issues.append({
-                "building_id":   bid,
-                "fr":            "FR-5",
-                "type":          "implausible_height",
+                "building_id": bid,
+                "fr":          "FR-5",
+                "type":        "implausible_height",
                 "current_height": b.get("height_m"),
             })
 
-        # FR-6 — ثقة وظيفة منخفضة (يُكتمل لاحقاً بعد FR-6)
-        if b.get("function_confidence", 1.0) < 0.60:
+        # FR-6 — ثقة وظيفة منخفضة
+        func_conf = b.get("function_confidence")
+        if func_conf is not None and func_conf < 0.60:
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-6",

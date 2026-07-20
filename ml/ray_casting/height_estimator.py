@@ -1,14 +1,3 @@
-"""
-UrbanInsight — Ray Casting Height Estimator
-FR-5 (Part 2) — Building Height Estimation from Shadow Length
-
-منطق مستخرج من النوتبوك:
-    Shadow Post-Processing & Ray Casting (Cells 31-35)
-
-مسؤولية واحدة: حساب ارتفاع المباني من ظلالها.
-لا يعرف شيئاً عن DB أو Storage أو HTTP.
-"""
-
 from __future__ import annotations
 
 import logging

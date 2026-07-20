@@ -73,7 +73,7 @@ def convert_seo_to_geotiff(png_path: str, json_path: str, output_path: str) -> d
     # Tags التي يقرأها extract_solar:
     # - "acqui" keyword → يجد ACQUISITION_DATE → يحسب pysolar
     tags = {
-        "ACQUISITION_DATE": acq_date,        # ← extract_solar يجده (keyword: acqui)
+        # "ACQUISITION_DATE": acq_date,        # ← extract_solar يجده (keyword: acqui)
         "SUN_AZIMUTH":      str(sun_azimuth), # ← معلومة إضافية للمراجعة
         "SUN_ELEVATION":    str(sun_elevation),
     }

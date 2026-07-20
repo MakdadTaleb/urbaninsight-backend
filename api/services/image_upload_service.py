@@ -216,7 +216,6 @@ async def _get_image_awaiting(image_id: str, user_id: str) -> dict:
 
 
 async def _apply_solar_and_start(image_id: str, solar: dict) -> ImageUploadResponse:
-    from utils.solar import _parse_datetime_string
 
     captured_at = solar.get("captured_at")
 
