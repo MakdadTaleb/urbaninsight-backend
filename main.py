@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-from api.routes import auth, images, reports, hitl
+from api.routes import auth, dashboard, images, reports, hitl
 from api.limiter import limiter
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -44,6 +44,7 @@ api.add_middleware(
 # Routes
 api.include_router(auth.router, prefix="/api")
 api.include_router(images.router, prefix="/api")
+api.include_router(dashboard.router, prefix="/api")
 # api.include_router(reports.router, prefix="/api")
 # api.include_router(hitl.router, prefix="/api")
 

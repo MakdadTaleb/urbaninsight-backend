@@ -1,7 +1,12 @@
 import json
 import logging
+from typing import Optional
 from affine import Affine
+from api.services.calculator import DensityMetrics, compute_density_metrics
+from ml.llm.analyzer import UrbanAnalysisResult
 from ml.yolo.runner import run_yolo
+from repositories.analysis_metrics_repository import save_analysis_metrics
+from repositories.analysis_metrics_repository import save_analysis_metrics
 from repositories.lands_repository import save_land_use_results
 from utils.supabase_client import supabase
 from utils.storage import upload_geojson, download_file
@@ -14,51 +19,10 @@ from ml.ray_casting.height_estimator import process_buildings_height
 from ml.unet.pipeline import ShadowPipeline
 from repositories.buildings_repository import update_building_height
 import numpy as np
-import asyncio
-
-
+from ml.llm.analyzer import UrbanAnalysisInput, analyze_urban_area
+from repositories.analysis_metrics_repository import save_textual_analysis
 logger = logging.getLogger(__name__)
 
-
-async def process_image(image_id: str):
-    try:
-        await update_image_status(image_id, "processing", progress=10)
-
-        image_raw, meta = await _prepare_pipeline_data(image_id)
-
-        # percentile normalize مرة واحدة — تستخدمها FSDNet وSegFormer
-        image_uint8 = _percentile_normalize(image_raw)
-
-        # FR-2/3 (YOLO) و FR-4 (SegFormer) بالتوازي
-        buildings, land_use_result = await asyncio.gather(
-            run_building_detection(image_id, image_raw, meta),
-            run_land_use_segmentation(image_id, image_raw, meta),
-        )
-
-        await update_image_status(image_id, "processing", progress=55)
-
-        # FR-5 — Shadow Detection + Ray Casting
-        buildings = await run_shadow_and_height(
-            image_id    = image_id,
-            image_uint8 = image_uint8,
-            buildings   = buildings,
-            meta        = meta,
-        )
-        await update_image_status(image_id, "processing", progress=75)
-
-        # FR-6, FR-8 — لاحقاً
-
-        #Collect HITL issues + تحديد الحالة النهائية
-        issues = collect_hitl_issues(buildings)
-        if issues:
-            await _save_hitl_issues(image_id, issues)
-            await update_image_status(image_id, "needs_review", progress=100)
-        else:
-            await update_image_status(image_id, "completed", progress=100)
-
-    except Exception as e:
-        logger.error(f"process_image error: {e}")
-        await update_image_status(image_id, "failed", progress=0)
 
 
 async def run_building_detection(
@@ -147,11 +111,12 @@ async def run_land_use_segmentation(
 
 
 async def run_shadow_and_height(
-    image_id:   str,
-    image_uint8: np.ndarray,
+    image_raw: np.ndarray,
     buildings:  list,
     meta:       dict,
 ) -> list:
+
+    image_uint8 = _percentile_normalize(image_raw)
 
     # ── 1. Shadow Detection ───────────────────────────────────
     shadow_result = run_shadow_detection(image_uint8)
@@ -294,76 +259,70 @@ async def save_analysis_outputs(image_id: str, buildings: list, osm_data: dict):
     except Exception as e:
         print(f"⚠️ save_analysis_outputs error: {str(e)}")
 
-
-async def run_density_metrics(image_id: str):
-    """FR-8 — Rule-Based Density Metrics"""
-    try:
-        buildings = supabase.table("buildings").select(
-            "*, building_heights(*), building_functions(*)"
-        ).eq("image_id", image_id).execute()
-
-        data = buildings.data if buildings.data else []
-        total_buildings = len(data)
-
-        total_floor_area = sum(
-            b["footprint_area"] * (b["building_heights"][0]["floors"] if b.get("building_heights") else 1)
-            for b in data
-        )
-        avg_height = sum(
-            b["building_heights"][0]["height"] if b.get("building_heights") else 0
-            for b in data
-        ) / total_buildings if total_buildings > 0 else 0
-
-        avg_floors = sum(
-            b["building_heights"][0]["floors"] if b.get("building_heights") else 0
-            for b in data
-        ) / total_buildings if total_buildings > 0 else 0
-
-        land_use = supabase.table("land_use_results").select(
-            "built_percentage"
-        ).eq("image_id", image_id).single().execute()
-
-        built_area = land_use.data["built_percentage"] if land_use.data else 0
-        far = total_floor_area / built_area if built_area > 0 else 0
-        population_estimate = int(total_floor_area / 25)
-
-        function_dist = {}
-        for b in data:
-            if b.get("building_functions"):
-                fn = b["building_functions"][0]["function"]
-                function_dist[fn] = function_dist.get(fn, 0) + 1
-
-        supabase.table("analysis_metrics").insert({
-            "image_id": image_id,
-            "total_buildings": total_buildings,
-            "avg_height": avg_height,
-            "avg_floors": avg_floors,
-            "total_floor_area": total_floor_area,
-            "FAR": far,
-            "population_estimate": population_estimate,
-            "function_distribution": function_dist
-        }).execute()
-
-    except Exception as e:
-        print(f"⚠️ run_density_metrics error: {str(e)}")
+async def run_density_metrics(
+    image_id:     str,
+    buildings:    list,
+    land_use_result: Optional[dict] = None,
+) -> DensityMetrics:
+    """
+    FR-8 orchestrator — يحسب ويحفظ مؤشرات الكثافة.
+    يُستدعى بعد FR-5 (لأنه يحتاج floors).
+    """
+ 
+    # built_area_m2 من نتيجة FR-4 لو متوفرة
+    built_area_m2 = land_use_result.get("built_m2") if land_use_result else None
+ 
+    metrics = compute_density_metrics(
+        buildings     = buildings,
+        built_area_m2 = built_area_m2,
+    )
+ 
+    await save_analysis_metrics(image_id, metrics)
+ 
+    logger.info(
+        f"FR-8 done: FAR={metrics.far} | "
+        f"population≈{metrics.population_estimate} | "
+        f"total_floor_area={metrics.total_floor_area_m2}m²"
+    )
+ 
+    return metrics
 
 
-async def run_text_analysis(image_id: str):
-    """FR-9 — Phi-3 Mini LLM Text Analysis"""
-    try:
-        from ml.inference import generate_text_analysis
-        metrics = supabase.table("analysis_metrics").select(
-            "*"
-        ).eq("image_id", image_id).single().execute()
+async def run_llm_analysis(
+    image_id:        str,
+    buildings:       list,
+    land_use_result: Optional[dict],
+    density_metrics, # DensityMetrics object
+) -> UrbanAnalysisResult:
+    """
+    FR-9 orchestrator — يبني المدخلات ويستدعي اللـ LLM.
+    يُستدعى بعد FR-8 (يحتاج كل النتائج السابقة).
+    """
 
-        text = await generate_text_analysis(metrics.data)
-
-        supabase.table("analysis_metrics").update({
-            "textual_analysis": text
-        }).eq("image_id", image_id).execute()
-
-    except Exception as e:
-        print(f"⚠️ run_text_analysis error: {str(e)}")
+ 
+    # بناء المدخلات من كل الـ FRs
+    input_data = UrbanAnalysisInput(
+        total_buildings       = density_metrics.total_buildings,
+        avg_footprint_m2      = _safe_avg(buildings, "footprint_area_m2"),
+        built_percentage      = land_use_result.get("built_percentage") if land_use_result else None,
+        green_percentage      = land_use_result.get("green_percentage") if land_use_result else None,
+        open_percentage       = land_use_result.get("open_percentage")  if land_use_result else None,
+        built_m2              = land_use_result.get("built_m2")         if land_use_result else None,
+        green_m2              = land_use_result.get("green_m2")         if land_use_result else None,
+        avg_height_m          = density_metrics.avg_height_m,
+        avg_floors            = density_metrics.avg_floors,
+        far                   = density_metrics.far,
+        total_floor_area_m2   = density_metrics.total_floor_area_m2,
+        population_estimate   = density_metrics.population_estimate,
+        function_distribution = density_metrics.function_distribution,
+    )
+ 
+    result = await analyze_urban_area(input_data)
+ 
+    # حفظ النص بالـ DB
+    await save_textual_analysis(image_id, result)
+ 
+    return result
 
 
 async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
@@ -387,7 +346,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
         "sun_elevation":          image.get("sun_elevation"),
         "skip_height_estimation": image.get("skip_height_estimation", False),
     }
-    return image_bytes, image_array, meta
+    return  image_array, meta
 
 def _percentile_normalize(img: np.ndarray) -> np.ndarray:
     """float32 خام → uint8 مع استثناء nodata."""
@@ -463,3 +422,9 @@ def collect_hitl_issues(buildings: list) -> list:
             })
 
     return issues
+
+
+def _safe_avg(buildings: list, field: str) -> Optional[float]:
+    """متوسط field من قائمة المباني مع تجاهل None."""
+    values = [b.get(field) for b in buildings if b.get(field) is not None]
+    return round(sum(values) / len(values), 2) if values else None

@@ -1,14 +1,14 @@
+import json
+import asyncio
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from api.auth import get_current_user
-from api.services.dxf_export import generate_dxf
 from api.services.image_upload_service import handle_image_upload, handle_metadata_file
-from repositories.buildings_repository import get_buildings_by_image
-from utils.storage import  get_image_url, get_signed_url
+from utils.storage import get_signed_url
 from utils.supabase_client import supabase
 from api.schemas.image import (
-    ImageListItem, ImageUploadResponse, ImageStatusResponse,
-    ImageListResponse, ImageFileResponse, MetadataManualRequest, MetadataSkipRequest
+    ImageListItem, ImageUploadResponse, 
+    ImageListResponse, MetadataManualRequest, MetadataSkipRequest
 )
 from repositories.images_repository import (
      get_user_images, get_image_by_id
@@ -17,6 +17,8 @@ from api.services.image_upload_service import (
     handle_metadata_manual,
     handle_metadata_skip
 )
+
+from fastapi.responses import StreamingResponse
 
 
 router = APIRouter(prefix="/images", tags=["images"])
@@ -95,45 +97,50 @@ async def get_images(user=Depends(get_current_user)) -> ImageListResponse:
 # GET /api/images/{id}/status
 # ============================================================
 
-@router.get("/{image_id}/status", response_model=ImageStatusResponse)
-async def get_image_status(image_id: str, user=Depends(get_current_user)):
-    image = await get_image_by_id(image_id, user.id)
-    if not image:
-        raise HTTPException(status_code=404, detail="Image not found")
+# @router.get("/{image_id}/status", response_model=ImageStatusResponse)
+# async def get_image_status(image_id: str, user=Depends(get_current_user)):
+#     image = await get_image_by_id(image_id, user.id)
+#     if not image:
+#         raise HTTPException(status_code=404, detail="Image not found")
 
-    return ImageStatusResponse(
-        image_id=image["id"],
-        status=image["status"],
-        progress=image.get("progress", 0)
+#     return ImageStatusResponse(
+#         image_id=image["id"],
+#         status=image["status"],
+#         progress=image.get("progress", 0)
+#     )
+
+
+@router.get("/{image_id}/status/stream")
+async def stream_status(image_id: str, user=Depends(get_current_user)):
+    async def event_generator():
+        while True:
+            image = await get_image_by_id(image_id, user.id)
+            if not image:
+                yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
+                break
+
+            payload = {
+                "progress": image.get("progress", 0),
+                "status":   image["status"],
+            }
+            yield f"data: {json.dumps(payload)}\n\n"
+
+            if image["status"] in ("completed", "failed", "needs_review"):
+                break
+
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control":    "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection":       "keep-alive",
+        }
     )
 
 
-# ============================================================
-# GET /api/images/{id}/results
-# ============================================================
-
-@router.get("/{image_id}/results")
-async def get_image_results(image_id: str, user=Depends(get_current_user)):
-    image = await get_image_by_id(image_id, user.id)
-    if not image:
-        raise HTTPException(status_code=404, detail="Image not found")
-    if image["status"] not in ("completed",):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Analysis not completed yet. Current status: {image['status']}"
-        )
-
-
-    buildings = await get_buildings_by_image(image_id)
-    metrics   = supabase.table("analysis_metrics").select("*").eq(
-        "image_id", image_id
-    ).single().execute()
-
-    return {
-        "metrics":   metrics.data if metrics.data else {},
-        "buildings": buildings,
-        "skip_height_estimation": image.get("skip_height_estimation", False)
-    }
 
 
 # ============================================================
