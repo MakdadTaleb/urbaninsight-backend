@@ -10,7 +10,10 @@ import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
-from transformers import SegformerForSemanticSegmentation
+from transformers import (
+    SegformerConfig,
+    SegformerForSemanticSegmentation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,31 +111,106 @@ class ModelManager:
             raise ValueError(f"Unsupported dtype: {dtype}")
         return mapping[dtype]
 
-    def _load_model(self, model_path: str, num_labels: int) -> torch.nn.Module:
-        checkpoint = torch.load(model_path, map_location=self.device, weights_only=False)
+    def _load_model(
+        self,
+        model_path: str,
+        num_labels: int,
+    ) -> torch.nn.Module:
+        logger.info("Loading local checkpoint only: %s", model_path)
 
-        model = SegformerForSemanticSegmentation.from_pretrained(
-            "models/segformer-b2-base",
-            num_labels=3,
-            ignore_mismatched_sizes=True,
+        checkpoint = torch.load(
+            model_path,
+            map_location=self.device,
+            weights_only=False,
         )
 
-        state_dict = checkpoint.get("model_state_dict", checkpoint)
-        cleaned = {}
-        for k, v in state_dict.items():
-            name = k
-            if name.startswith("model.") or name.startswith("module."):
-                name = name.split(".", 1)[1]
-            cleaned[name] = v
+        # هذه بنية SegFormer-B2 فقط وليست أوزان موديل آخر.
+        # الأوزان ستُحمّل حصريًا من ملفك المحلي .pth
+        config = SegformerConfig(
+            num_labels=num_labels,
+            depths=[3, 4, 6, 3],
+            hidden_sizes=[64, 128, 320, 512],
+            patch_sizes=[7, 3, 3, 3],
+            strides=[4, 2, 2, 2],
+            num_attention_heads=[1, 2, 5, 8],
+            sr_ratios=[8, 4, 2, 1],
+            mlp_ratios=[4, 4, 4, 4],
+            decoder_hidden_size=768,
+            semantic_loss_ignore_index=IGNORE_INDEX,
+            id2label=CLASS_NAMES,
+            label2id={
+                class_name: class_id
+                for class_id, class_name in CLASS_NAMES.items()
+            },
+        )
 
-        missing, unexpected = model.load_state_dict(cleaned, strict=False)
-        if missing:
-            logger.warning(f"Missing keys ({len(missing)}): {missing[:3]}")
-        if unexpected:
-            logger.warning(f"Unexpected keys ({len(unexpected)}): {unexpected[:3]}")
+        model = SegformerForSemanticSegmentation(config)
 
-        logger.info(f"Checkpoint loaded — epoch={checkpoint.get('epoch')} val_miou={checkpoint.get('val_miou')}")
-        model.to(self.device).eval()
+        # دعم أكثر من طريقة شائعة لحفظ checkpoint
+        if "model_state_dict" in checkpoint:
+            state_dict = checkpoint["model_state_dict"]
+        elif "state_dict" in checkpoint:
+            state_dict = checkpoint["state_dict"]
+        else:
+            state_dict = checkpoint
+
+        if not isinstance(state_dict, dict):
+            raise TypeError(
+                "The local checkpoint does not contain a valid state_dict"
+            )
+
+        cleaned_state_dict = {}
+
+        for key, value in state_dict.items():
+            clean_key = key
+
+            # إزالة prefixes التي قد تضيفها Lightning أو DataParallel
+            for prefix in (
+                "model.",
+                "module.",
+                "net.",
+            ):
+                if clean_key.startswith(prefix):
+                    clean_key = clean_key[len(prefix):]
+
+            cleaned_state_dict[clean_key] = value
+
+        missing_keys, unexpected_keys = model.load_state_dict(
+            cleaned_state_dict,
+            strict=False,
+        )
+
+        logger.info(
+            "Local checkpoint loaded: epoch=%s, val_miou=%s",
+            checkpoint.get("epoch")
+            if isinstance(checkpoint, dict)
+            else None,
+            checkpoint.get("val_miou")
+            if isinstance(checkpoint, dict)
+            else None,
+        )
+
+        if missing_keys:
+            logger.warning(
+                "Missing checkpoint keys (%d): %s",
+                len(missing_keys),
+                missing_keys[:10],
+            )
+
+        if unexpected_keys:
+            logger.warning(
+                "Unexpected checkpoint keys (%d): %s",
+                len(unexpected_keys),
+                unexpected_keys[:10],
+            )
+
+        model.to(
+            device=self.device,
+            dtype=self.dtype,
+        )
+
+        model.eval()
+
         return model
 
     def _warmup(self) -> None:

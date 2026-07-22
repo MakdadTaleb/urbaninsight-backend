@@ -43,7 +43,7 @@ class UrbanInsightPipeline:
 
     def predict(
         self,
-        image_raw: np.ndarray,
+        image_raw: Union[str, bytes, bytearray, memoryview, np.ndarray],
         draw_mode:  Optional[str] = None,
         mask_color: Tuple = (99, 102, 241),
         bbox_color: Tuple = (250, 204, 21),
@@ -53,7 +53,15 @@ class UrbanInsightPipeline:
         source: image path (str) أو image bytes
         draw_mode: 'mask' | 'bbox' | None — في production نضعها None
         """
-        img = self._normalize(image_raw)
+        if isinstance(image_raw, np.ndarray):
+            img = self._normalize(image_raw)
+        elif isinstance(image_raw, (str, bytes, bytearray, memoryview)):
+            img = self._load_image(image_raw)
+        else:
+            raise TypeError(
+                f"Unsupported image type: {type(image_raw).__name__}"
+            )
+
         if img is None:
             raise ValueError("Failed to load image")
 
@@ -78,6 +86,16 @@ class UrbanInsightPipeline:
     # ── Private ──────────────────────────────────────────────────
 
     def _normalize(self, img: np.ndarray) -> np.ndarray:
+        if not isinstance(img, np.ndarray):
+            raise TypeError(
+                f"_normalize expects numpy.ndarray, got {type(img).__name__}"
+            )
+
+        if img.ndim == 2:
+            img = np.stack([img, img, img], axis=-1)
+        elif img.ndim == 3 and img.shape[2] == 4:
+            img = img[:, :, :3]
+
         if img.dtype == np.uint8:
             return img
         img = img.astype(np.float32)
@@ -173,11 +191,15 @@ class UrbanInsightPipeline:
         return img
     
 
-    def _load_image(self, source: Union[str, bytes]) -> Optional[np.ndarray]:
+    def _load_image(
+        self,
+        source: Union[str, bytes, bytearray, memoryview],
+    ) -> Optional[np.ndarray]:
         try:
-            if isinstance(source, bytes):
-                # bytes مباشرة بدون temp file
-                with rasterio.open(io.BytesIO(source)) as src:
+            if isinstance(source, (bytes, bytearray, memoryview)):
+                # GeoTIFF bytes مباشرة بدون temp file
+                raw_bytes = bytes(source)
+                with rasterio.open(io.BytesIO(raw_bytes)) as src:
                     if src.count >= 3:
                         img = src.read([1, 2, 3]).transpose(1, 2, 0)
                     else:

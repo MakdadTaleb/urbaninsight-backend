@@ -1,4 +1,6 @@
 import json
+import asyncio
+import json
 import logging
 from typing import Optional
 from affine import Affine
@@ -21,16 +23,20 @@ from repositories.buildings_repository import update_building_height
 import numpy as np
 from ml.llm.analyzer import UrbanAnalysisInput, analyze_urban_area
 from repositories.analysis_metrics_repository import save_textual_analysis
+from ml.OSM.pipeline import run_osm_classification, match_buildings_to_osm
+from repositories.buildings_repository import update_building_function
+from rasterio.transform import array_bounds
+from pyproj import Transformer
 logger = logging.getLogger(__name__)
 
 
 
 async def run_building_detection(
     image_id:    str,
-    image_raw:   np.ndarray,
+    image_bytes: bytes,     # ← كانت image_raw: np.ndarray
     meta:        dict,
 ) -> list:
-    buildings = run_yolo(image_raw, meta)
+    buildings = run_yolo(image_bytes, meta) 
     logger.info(f"run_building_detection: {len(buildings)} buildings for image {image_id}")
 
     # ملف GeoJSON واحد لكل الصورة — geometry فقط + building_id
@@ -187,30 +193,51 @@ async def run_shadow_and_height(
 
 
 
-async def run_function_classification(image_id: str, buildings: list) -> str:
-    """FR-6 — KBS — بيرجع output_path"""
-    try:
-        from ml.inference import classify_functions
-        from utils.storage import upload_model_output
+async def run_function_classification(
+    image_id: str,
+    buildings: list,
+    image_array: np.ndarray,
+    meta: dict,
+) -> list:
+    """FR-6 — يصنّف وظيفة كل بناية بمقارنة إحداثياتها مع عناصر OSM."""
+    height, width = image_array.shape[:2]
+    west, south, east, north = array_bounds(height, width, meta["transform"])
 
-        functions, output_image = await classify_functions(image_id, buildings)
+    crs = meta.get("crs")
+    if crs and crs.upper() not in ("EPSG:4326", "WGS84", "OGC:CRS84"):
+        transformer = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+        west, south = transformer.transform(west, south)
+        east, north = transformer.transform(east, north)
 
-        for f in functions:
-            supabase.table("building_functions").insert({
-                "building_id": f["building_id"],
-                "function": f["function"],
-                "confidence": f["confidence"],
-                "classification_reason": f["reason"],
-                "status": "active"
-            }).execute()
+    geojson = await asyncio.to_thread(
+        run_osm_classification, south, west, north, east
+    )
 
-        if output_image:
-            return await upload_model_output(output_image, image_id, "kbs")
-        return ""
-    except Exception as e:
-        print(f"⚠️ run_function_classification error: {str(e)}")
-        return ""
+    if geojson is None:
+        logger.warning(f"FR-6: OSM fetch failed for image {image_id}")
+        for b in buildings:
+            b["function"] = None
+            b["classification_reason"] = "OSM fetch failed"
+            b["classification_source"] = "no_data"
+            b["source_osm_id"] = None
+            b["match_distance_m"] = None
+        return buildings
 
+    buildings = match_buildings_to_osm(buildings, geojson["features"])
+
+    for b in buildings:
+        await update_building_function(
+            building_id            = b["building_id"],
+            function                = b["function"] or "unknown",
+            classification_reason   = b["classification_reason"],
+            classification_source   = b["classification_source"],
+            source_osm_id            = b["source_osm_id"],
+            match_distance_m         = b["match_distance_m"],
+        )
+
+    matched = sum(1 for b in buildings if b["function"] is not None)
+    logger.info(f"FR-6 complete: {matched}/{len(buildings)} buildings matched to OSM")
+    return buildings
 
 async def save_analysis_outputs(image_id: str, buildings: list, osm_data: dict):
     """حفظ CSV + JSON مربوطين باليوزر عبر image_id"""
@@ -325,10 +352,10 @@ async def run_llm_analysis(
     return result
 
 
-async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
+async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, np.ndarray, dict]:
     """
     يجلب الصورة من Storage ويبني الـ meta من DB.
-    يرجع (image_bytes, meta)
+    يرجع (image_bytes, image_array, meta)
     """
 
     image = await get_image_by_id_internal(image_id)
@@ -346,7 +373,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, dict]:
         "sun_elevation":          image.get("sun_elevation"),
         "skip_height_estimation": image.get("skip_height_estimation", False),
     }
-    return  image_array, meta
+    return image_bytes, image_array, meta
 
 def _percentile_normalize(img: np.ndarray) -> np.ndarray:
     """float32 خام → uint8 مع استثناء nodata."""
@@ -413,8 +440,7 @@ def collect_hitl_issues(buildings: list) -> list:
             })
 
         # FR-6 — ثقة وظيفة منخفضة
-        func_conf = b.get("function_confidence")
-        if func_conf is not None and func_conf < 0.60:
+        if b.get("classification_source") in ("statistical_default", "no_data"):
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-6",

@@ -34,7 +34,7 @@ def process_image_task(self, image_id: str):
     بيتشغل بشكل async عبر Celery + Redis
     """
     try:
-        from api.services.analysis import process_image
+        from api.services.run_pipeline import process_image
         asyncio.run(process_image(image_id))
     except Exception as e:
         logger.error(f"process_image_task error: {e}")
