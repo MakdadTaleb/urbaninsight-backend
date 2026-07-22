@@ -1,12 +1,17 @@
 # =============================================================
-# fetcher.py  —  Fetching building data from OpenStreetMap
-# Run this script directly to download OSM data for an area.
-# Output: osm_raw_response_<timestamp>.json
+# fetcher.py — Fetching + converting OSM building data (backend
+# context: pure in-memory, no local file I/O, no input()). The
+# disk-writing / interactive helpers from the standalone dev
+# project (save_response, save_raw_response, load_osm_file,
+# _read_point, the __main__ block) are intentionally left out —
+# pipeline.py never touches disk.
 # =============================================================
 
 import requests
-import json
-from datetime import datetime
+import time
+
+from config import ENABLE_POI_ENRICHMENT, POI_MATCH_RADIUS_M
+from poi_matcher import enrich_unknown_buildings, FUNCTIONAL_NODE_KEYS
 
 
 _SERVERS = [
@@ -15,99 +20,112 @@ _SERVERS = [
     "https://overpass.openstreetmap.ru/api/interpreter",
 ]
 
-_HEADERS = {"User-Agent": "BuildingClassifier/1.0"}
+_HEADERS = {"User-Agent": "UrbanInsight-OSM/1.0"}
 
 
 def fetch_osm_buildings(south: float, west: float,
-                        north: float, east: float) -> dict | None:
+                        north: float, east: float,
+                        timeout: int = 60, retries: int = 2,
+                        fetch_pois: bool = ENABLE_POI_ENRICHMENT) -> dict | None:
     """
     Queries Overpass API for all buildings inside the bounding box.
-    Tries multiple servers; returns parsed JSON or None on failure.
+    When fetch_pois=True, also fetches standalone points (amenity/shop/
+    office/...) in the same box — used later by overpass_to_geojson() to
+    enrich buildings that have no functional tags of their own.
+    Tries multiple servers; retries each one a few times (public Overpass
+    instances fail transiently under load fairly often) before moving on.
+    Returns parsed JSON or None if every server/attempt failed.
     """
+    poi_keys_regex = "|".join(FUNCTIONAL_NODE_KEYS)
+    poi_clause = (
+        f'  node[~"^({poi_keys_regex})$"~"."]({south},{west},{north},{east});\n'
+        if fetch_pois else ""
+    )
+
     query = f"""
-    [out:json][timeout:30];
+    [out:json][timeout:{max(timeout - 10, 10)}];
     (
       way["building"]({south},{west},{north},{east});
       relation["building"]({south},{west},{north},{east});
-    );
+{poi_clause}    );
     out body center tags;
     """
 
     for server in _SERVERS:
-        try:
-            resp = requests.post(
-                server,
-                data={"data": query},
-                headers=_HEADERS,
-                timeout=30,
-            )
-            if resp.status_code == 200:
-                print(f"✓ Got data from {server}")
-                return resp.json()
-            print(f"✗ {server} returned HTTP {resp.status_code}")
-        except Exception as e:
-            print(f"✗ {server} error: {e}")
+        for attempt in range(1, retries + 1):
+            try:
+                resp = requests.post(
+                    server,
+                    data={"data": query},
+                    headers=_HEADERS,
+                    timeout=timeout,
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+            except Exception:
+                pass
+
+            if attempt < retries:
+                time.sleep(3)
 
     return None
 
 
-def save_response(south, west, north, east,
-                  south_pt, west_pt, north_pt, east_pt,
-                  osm_data: dict) -> str:
-    """Wraps OSM data with bbox metadata and saves to a timestamped file."""
-    payload = {
-        "bbox": {"south": south, "west": west, "north": north, "east": east},
-        "input_points": {
-            "south_point": {"lat": south_pt[0], "lon": south_pt[1]},
-            "west_point":  {"lat": west_pt[0],  "lon": west_pt[1]},
-            "north_point": {"lat": north_pt[0], "lon": north_pt[1]},
-            "east_point":  {"lat": east_pt[0],  "lon": east_pt[1]},
-        },
-        "osm_data": osm_data,
-    }
-    ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"osm_raw_response_{ts}.json"
-    with open(filename, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    return filename
-
-
-def _read_point(label: str) -> tuple[float, float]:
-    text = input(f"Enter {label} coordinates as  lat, lon : ")
-    lat_s, lon_s = text.split(",")
-    return float(lat_s.strip()), float(lon_s.strip())
-
-
-def load_osm_file(json_path: str) -> tuple[list, float, float, float, float]:
-    """Loads elements and bbox from a saved JSON file."""
-    with open(json_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    bbox     = data["bbox"]
-    elements = data["osm_data"].get("elements", [])
-    return elements, bbox["west"], bbox["south"], bbox["east"], bbox["north"]
-
-
-# ── run directly to fetch data ────────────────────────────────
-if __name__ == "__main__":
-    south_pt = _read_point("south")
-    west_pt  = _read_point("west")
-    north_pt = _read_point("north")
-    east_pt  = _read_point("east")
-
-    all_lats = [p[0] for p in (south_pt, west_pt, north_pt, east_pt)]
-    all_lons = [p[1] for p in (south_pt, west_pt, north_pt, east_pt)]
-    south, north = min(all_lats), max(all_lats)
-    west,  east  = min(all_lons), max(all_lons)
-
-    osm_data = fetch_osm_buildings(south, west, north, east)
-
-    if osm_data:
-        filename = save_response(
-            south, west, north, east,
-            south_pt, west_pt, north_pt, east_pt,
-            osm_data,
-        )
-        print(f"✓ Saved to: {filename}")
-        print(f"  BBox  → south={south}  west={west}  north={north}  east={east}")
+def _element_to_feature(element: dict) -> dict | None:
+    """
+    Converts a single Overpass element (way / relation / node) into a
+    standard GeoJSON Point Feature. Ways/relations use their pre-computed
+    'center'; nodes use their own lat/lon.
+    """
+    center = element.get("center")
+    if center:
+        lat, lon = center.get("lat"), center.get("lon")
+    elif element.get("type") == "node":
+        lat, lon = element.get("lat"), element.get("lon")
     else:
-        print("✗ Failed to get data from all Overpass servers")
+        lat, lon = None, None
+
+    if lat is None or lon is None:
+        return None
+
+    return {
+        "type": "Feature",
+        "id": f"{element.get('type', '')}/{element.get('id', '')}",
+        "geometry": {
+            "type": "Point",
+            "coordinates": [lon, lat],   # GeoJSON order is [lon, lat]
+        },
+        "properties": element.get("tags", {}),
+    }
+
+
+def overpass_to_geojson(osm_data: dict,
+                        south: float, west: float,
+                        north: float, east: float,
+                        enrich_unknown: bool = ENABLE_POI_ENRICHMENT,
+                        poi_radius_m: float = POI_MATCH_RADIUS_M) -> dict:
+    """
+    Converts a raw Overpass JSON response into a standard GeoJSON FeatureCollection.
+    Only elements carrying a 'building' tag become Features — standalone POI
+    nodes fetched alongside them (see fetch_osm_buildings) are used purely as
+    a lookup source for enrich_unknown_buildings(), not turned into features
+    of their own.
+    """
+    building_elements = [el for el in osm_data.get("elements", [])
+                         if "building" in el.get("tags", {})]
+
+    features = []
+    for element in building_elements:
+        feature = _element_to_feature(element)
+        if feature:
+            features.append(feature)
+
+    if enrich_unknown:
+        features = enrich_unknown_buildings(features, osm_data, poi_radius_m)
+
+    return {
+        "type": "FeatureCollection",
+        # standard GeoJSON bbox member: [minLon, minLat, maxLon, maxLat]
+        "bbox": [west, south, east, north],
+        "features": features,
+    }

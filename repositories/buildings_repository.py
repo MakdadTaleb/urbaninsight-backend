@@ -102,21 +102,27 @@ async def update_building_height(
 
 
 async def update_building_function(
-    building_id:           str,
-    function:              str,
-    confidence:            float,
-    classification_reason: str,
-    source:                str = "auto"
+    building_id:            str,
+    function:                str,
+    classification_reason:  str,
+    classification_source:  str,
+    source_osm_id:           Optional[str]   = None,
+    match_distance_m:        Optional[float] = None,
+    status:                  str = "auto",
 ) -> None:
-    """يُستخدم في FR-6 أو HITL لتحديث الوظيفة."""
     try:
-        supabase.table("building_functions").upsert({
-            "building_id":           building_id,
-            "function":              function,
-            "confidence":            confidence,
-            "classification_reason": classification_reason,
-            "status":                source,
-        }).execute()
+        supabase.table("building_functions").upsert(
+            {
+                "building_id":           building_id,
+                "function":              function,
+                "classification_reason": classification_reason,
+                "classification_source": classification_source,
+                "source_osm_id":         source_osm_id,
+                "match_distance_m":      match_distance_m,
+                "status":                status,
+            },
+            on_conflict="building_id",
+        ).execute()
     except Exception as e:
         logger.error(f"update_building_function error: {e}")
         raise

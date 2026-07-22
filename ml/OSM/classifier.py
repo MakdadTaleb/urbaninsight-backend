@@ -91,6 +91,22 @@ def classify_building(tags: dict) -> tuple[str, str]:
     return "unknown", "no identifiable function"
 
 
+def apply_statistical_default(cls: str, reason: str,
+                              fallback_class: str) -> tuple[str, str]:
+    """
+    Last-resort layer — only fires when cls is still 'unknown' after
+    classify_building() (which already includes any POI-borrowed tags
+    from poi_matcher.py). NOT derived from any OSM data or nearby
+    evidence: a labeled statistical assumption, not a classification.
+    fallback_class should be a name distinct from real classes (e.g.
+    'residential_assumed') so it stays visually/analytically separable
+    from tag-based or POI-matched results.
+    """
+    if cls != "unknown":
+        return cls, reason
+    return fallback_class, f"{fallback_class} — statistical default (no tags, no nearby POI match)"
+
+
 def detect_granularity(tags: dict, cls: str) -> str:
     """
     Refines 'residential' into:

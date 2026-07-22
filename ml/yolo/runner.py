@@ -137,7 +137,9 @@ def _build_accumulator(det: dict, meta: dict, img_w: int, img_h: int) -> Optiona
             "floors":               None,
             "height_confidence":    None,
             "function":             None,
-            "function_confidence":  None,
+            "classification_source": None,
+            "source_osm_id":         None,
+            "match_distance_m":      None,
             "classification_reason": None,
         }
 
