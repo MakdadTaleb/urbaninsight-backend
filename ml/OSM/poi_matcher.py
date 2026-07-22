@@ -15,7 +15,7 @@
 
 import math
 
-from classifier import classify_building
+from .classifier import classify_building
 
 # Tag keys that make a standalone node a usable "function" signal.
 # Mirrors the categories classify_building() already treats as

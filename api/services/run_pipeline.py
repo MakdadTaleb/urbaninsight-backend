@@ -1,59 +1,82 @@
 import asyncio
 import logging
-from api.services.analysis import(
-     _percentile_normalize, _prepare_pipeline_data, _save_hitl_issues, 
-     collect_hitl_issues, run_building_detection, run_density_metrics, 
-     run_land_use_segmentation, run_llm_analysis, run_shadow_and_height
+
+from api.services.analysis import (
+    _prepare_pipeline_data,
+    _save_hitl_issues,
+    collect_hitl_issues,
+    run_building_detection,
+    run_density_metrics,
+    run_function_classification,
+    run_land_use_segmentation,
+    run_llm_analysis,
+    run_shadow_and_height,
 )
 from repositories.images_repository import update_image_status
 
 logger = logging.getLogger(__name__)
 
 
-async def process_image(image_id: str):
+async def process_image(image_id: str) -> None:
+    """Run the complete image-analysis pipeline for one uploaded GeoTIFF."""
     try:
         await update_image_status(image_id, "processing", progress=10)
 
-        image_raw, meta = await _prepare_pipeline_data(image_id)
+        # _prepare_pipeline_data returns THREE values:
+        # raw GeoTIFF bytes, decoded numpy image, and geospatial metadata.
+        image_bytes, image_array, meta = await _prepare_pipeline_data(image_id)
 
-        # FR-2/3 (YOLO) و FR-4 (SegFormer) بالتوازي
+        # FR-2/3 needs the original GeoTIFF bytes, while FR-4 needs the numpy array.
         buildings, land_use_result = await asyncio.gather(
-            run_building_detection(image_id, image_raw, meta),
-            run_land_use_segmentation(image_id, image_raw, meta),
+            run_building_detection(image_id, image_bytes, meta),
+            run_land_use_segmentation(image_id, image_array, meta),
         )
+        await update_image_status(image_id, "processing", progress=55)
 
-        if meta['skip_height_estimation']:
-            await update_image_status(image_id, "processing", progress=55)
+        # FR-5 — shadow detection and height estimation.
+        if meta.get("skip_height_estimation", False):
+            for building in buildings:
+                building["shadow_status"] = "skipped"
+                building["height_m"] = None
+                building["shadow_length_m"] = None
+                building["floors"] = None
+                building["height_confidence"] = None
         else:
-            # FR-5 — Shadow Detection + Ray Casting
             buildings = await run_shadow_and_height(
-            image_raw = image_raw,
-            buildings   = buildings,
-            meta        = meta,
+                image_raw=image_array,
+                buildings=buildings,
+                meta=meta,
+            )
+        await update_image_status(image_id, "processing", progress=70)
+
+        # FR-6 — calculate the image bbox from the stored GeoTIFF transform,
+        # fetch/classify OSM buildings, match them to YOLO buildings, and save
+        # the result in building_functions.
+        buildings = await run_function_classification(
+            image_id=image_id,
+            buildings=buildings,
+            image_array=image_array,
+            meta=meta,
         )
-        
-        await update_image_status(image_id, "processing", progress=75)
+        await update_image_status(image_id, "processing", progress=80)
 
-        # FR-6 — لاحقاً
-
+        # FR-8 — density metrics.
         density_metrics = await run_density_metrics(
-            image_id        = image_id,
-            buildings       = buildings,
-            land_use_result = land_use_result,  
+            image_id=image_id,
+            buildings=buildings,
+            land_use_result=land_use_result,
         )
-        await update_image_status(image_id, "processing", progress=85)
+        await update_image_status(image_id, "processing", progress=90)
 
-
-        llm_result = await run_llm_analysis(
-            image_id        = image_id,
-            buildings       = buildings,
-            land_use_result = land_use_result,
-            density_metrics = density_metrics,
+        # FR-9 — textual analysis.
+        await run_llm_analysis(
+            image_id=image_id,
+            buildings=buildings,
+            land_use_result=land_use_result,
+            density_metrics=density_metrics,
         )
-        await update_image_status(image_id, "processing", progress=92)
+        await update_image_status(image_id, "processing", progress=95)
 
-
-        #Collect HITL issues + تحديد الحالة النهائية
         issues = collect_hitl_issues(buildings)
         if issues:
             await _save_hitl_issues(image_id, issues)
@@ -61,6 +84,10 @@ async def process_image(image_id: str):
         else:
             await update_image_status(image_id, "completed", progress=100)
 
-    except Exception as e:
-        logger.error(f"process_image error: {e}")
-        await update_image_status(image_id, "failed", progress=0)
+    except Exception:
+        logger.exception("process_image failed for image_id=%s", image_id)
+        try:
+            await update_image_status(image_id, "failed", progress=0)
+        except Exception:
+            logger.exception("Could not mark image %s as failed", image_id)
+        raise

@@ -209,7 +209,9 @@ async def run_function_classification(
         west, south = transformer.transform(west, south)
         east, north = transformer.transform(east, north)
 
-    geojson = run_osm_classification(south, west, north, east)
+    geojson = await asyncio.to_thread(
+        run_osm_classification, south, west, north, east
+    )
 
     if geojson is None:
         logger.warning(f"FR-6: OSM fetch failed for image {image_id}")
@@ -353,7 +355,7 @@ async def run_llm_analysis(
 async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, np.ndarray, dict]:
     """
     يجلب الصورة من Storage ويبني الـ meta من DB.
-    يرجع (image_bytes, meta)
+    يرجع (image_bytes, image_array, meta)
     """
 
     image = await get_image_by_id_internal(image_id)
@@ -452,63 +454,3 @@ def _safe_avg(buildings: list, field: str) -> Optional[float]:
     """متوسط field من قائمة المباني مع تجاهل None."""
     values = [b.get(field) for b in buildings if b.get(field) is not None]
     return round(sum(values) / len(values), 2) if values else None
-
-
-async def process_image(image_id: str):
-    """المنسّق الرئيسي — بيتشغل من analysis_worker.py::process_image_task."""
-    try:
-        await update_image_status(image_id, "processing", progress=10)
-
-        image_bytes, image_raw, meta = await _prepare_pipeline_data(image_id)
-
-        # FR-2/3 (YOLO) و FR-4 (SegFormer) بالتوازي
-        buildings, land_use_result = await asyncio.gather(
-            run_building_detection(image_id, image_bytes, meta),
-            run_land_use_segmentation(image_id, image_raw, meta),
-        )
-        await update_image_status(image_id, "processing", progress=55)
-
-        # FR-5 — Shadow Detection + Ray Casting
-        buildings = await run_shadow_and_height(
-            image_raw = image_raw,
-            buildings = buildings,
-            meta      = meta,
-        )
-        await update_image_status(image_id, "processing", progress=70)
-
-        # FR-6 — تصنيف الوظيفة عبر OSM
-        buildings = await run_function_classification(
-            image_id    = image_id,
-            buildings   = buildings,
-            image_array = image_raw,
-            meta        = meta,
-        )
-        await update_image_status(image_id, "processing", progress=80)
-
-        # FR-8 — مؤشرات الكثافة (بعد FR-5 لأنها بتحتاج floors)
-        density_metrics = await run_density_metrics(
-            image_id        = image_id,
-            buildings       = buildings,
-            land_use_result = land_use_result,
-        )
-        await update_image_status(image_id, "processing", progress=90)
-
-        # FR-9 — تحليل نصي بالـ LLM (بعد FR-8 لأنها بتحتاج كل النتائج)
-        await run_llm_analysis(
-            image_id        = image_id,
-            buildings       = buildings,
-            land_use_result = land_use_result,
-            density_metrics = density_metrics,
-        )
-
-        # جمع مشاكل الـ HITL + تحديد الحالة النهائية
-        issues = collect_hitl_issues(buildings)
-        if issues:
-            await _save_hitl_issues(image_id, issues)
-            await update_image_status(image_id, "needs_review", progress=100)
-        else:
-            await update_image_status(image_id, "completed", progress=100)
-
-    except Exception as e:
-        logger.error(f"process_image error: {e}")
-        await update_image_status(image_id, "failed", progress=0)

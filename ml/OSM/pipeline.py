@@ -8,10 +8,10 @@
 # use (main.py) — this file does not import it.
 # =============================================================
 
-from fetcher import fetch_osm_buildings, overpass_to_geojson
-from classifier import classify_building, detect_granularity, apply_statistical_default
-from poi_matcher import find_nearest_poi
-from config import (ENABLE_POI_ENRICHMENT, POI_MATCH_RADIUS_M,
+from .fetcher import fetch_osm_buildings, overpass_to_geojson
+from .classifier import classify_building, detect_granularity, apply_statistical_default
+from .poi_matcher import find_nearest_poi
+from .config import (ENABLE_POI_ENRICHMENT, POI_MATCH_RADIUS_M,
                    ENABLE_STATISTICAL_FALLBACK, STATISTICAL_FALLBACK_CLASS)
 
 

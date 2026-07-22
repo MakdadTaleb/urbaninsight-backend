@@ -4,7 +4,7 @@
 # To add a new rule: edit maps.py, not this file.
 # =============================================================
 
-from maps import (
+from .maps import (
     BUILDING_TYPE_MAP, AMENITY_MAP, HEALTHCARE_MAP, LEISURE_MAP,
     TOURISM_MAP, MILITARY_MAP, OFFICE_MAP, RAILWAY_MAP,
     PUBLIC_TRANSPORT_MAP, LANDUSE_MAP, KEYWORDS_EN, KEYWORDS_AR,

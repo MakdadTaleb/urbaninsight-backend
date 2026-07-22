@@ -10,8 +10,8 @@
 import requests
 import time
 
-from config import ENABLE_POI_ENRICHMENT, POI_MATCH_RADIUS_M
-from poi_matcher import enrich_unknown_buildings, FUNCTIONAL_NODE_KEYS
+from .config import ENABLE_POI_ENRICHMENT, POI_MATCH_RADIUS_M
+from .poi_matcher import enrich_unknown_buildings, FUNCTIONAL_NODE_KEYS
 
 
 _SERVERS = [
