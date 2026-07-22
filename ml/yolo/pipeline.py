@@ -59,7 +59,7 @@ class UrbanInsightPipeline:
 
         h, w = img.shape[:2]
 
-        img_processed = color_transfer_lab(img) if needs_color_transfer(img) else img.copy() 
+        img_processed = color_transfer_lab(img) 
         detections, tiles_n = self._run_inference(img_processed)
 
         img_result = None
