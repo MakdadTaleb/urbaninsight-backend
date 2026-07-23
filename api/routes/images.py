@@ -1,6 +1,7 @@
 import json
 import asyncio
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
+import logging
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException,APIRouter, Depends, status
 from fastapi.responses import StreamingResponse
 from api.auth import get_current_user
 from api.services.image_upload_service import handle_image_upload, handle_metadata_file
@@ -17,9 +18,10 @@ from api.services.image_upload_service import (
     handle_metadata_manual,
     handle_metadata_skip
 )
+from api.schemas.results import ImageResultsResponse
+from api.services.results_service import get_image_results
 
-from fastapi.responses import StreamingResponse
-
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/images", tags=["images"])
 
@@ -141,6 +143,33 @@ async def stream_status(image_id: str, user=Depends(get_current_user)):
     )
 
 
+
+@router.get(
+    "/{image_id}/results",
+    response_model=ImageResultsResponse,
+    summary="Get full analysis results for a single image",
+)
+async def get_results(image_id: str,user=Depends(get_current_user)) -> ImageResultsResponse:
+    try:
+        data = await get_image_results(image_id, user.id)
+        return ImageResultsResponse(**data)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+    except PermissionError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this image.",
+        )
+    except Exception as e:
+        logger.error(f"get_results error | image_id={image_id} | {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve results. Please try again.",
+        )
 
 
 # ============================================================

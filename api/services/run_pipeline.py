@@ -69,13 +69,17 @@ async def process_image(image_id: str) -> None:
         await update_image_status(image_id, "processing", progress=90)
 
         # FR-9 — textual analysis.
-        await run_llm_analysis(
-            image_id=image_id,
-            buildings=buildings,
-            land_use_result=land_use_result,
-            density_metrics=density_metrics,
-        )
-        await update_image_status(image_id, "processing", progress=95)
+        try:
+            await run_llm_analysis(
+                image_id=image_id,
+                buildings=buildings,
+                land_use_result=land_use_result,
+                density_metrics=density_metrics,
+            )
+            await update_image_status(image_id, "processing", progress=95)
+            
+        except Exception as e:
+            logger.warning(f"FR-9 LLM failed (non-critical): {e}")
 
         issues = collect_hitl_issues(buildings)
         if issues:
