@@ -1,8 +1,10 @@
 import json
 import logging
 from typing import Optional
+from api.schemas.hitl import IssueListResponse
 from utils.supabase_client import supabase
 from utils.storage import get_signed_url
+from api.services.hitl_service import get_image_issues
 
 logger = logging.getLogger(__name__)
 
@@ -69,11 +71,10 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             # FR-5
             "height_m":              height_data.get("height"),
             "floors":                height_data.get("floors"),
-            "shadow_status":         height_data.get("shadow_status"),
+            "shadow_status":         height_data.get("status"),
             "height_confidence":     height_data.get("confidence_level"),
             # FR-6
             "function":              func_data.get("function"),
-            "classification_source": func_data.get("classification_source"),
             "classification_reason": func_data.get("classification_reason"),
             "match_distance_m":      func_data.get("match_distance_m"),
         })
@@ -149,13 +150,8 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
                 logger.warning(f"Failed to parse textual_analysis for {image_id}: {e}")
 
     # ── 7. HITL issues check ──────────────────────────────
-    issues_count = (
-        supabase.table("hitl_issues")
-        .select("id", count="exact")
-        .eq("image_id", image_id)
-        .eq("status", "pending")
-        .execute()
-    ).count or 0
+
+    issues_data = await get_image_issues(image_id, user_id)
 
     return {
         "image_id":               image_id,
@@ -166,5 +162,6 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
         "density":                density,
         "textual_analysis":       textual_analysis,
         "total_buildings":        len(buildings),
-        "has_hitl_issues":        issues_count > 0,
+        "has_hitl_issues":        issues_data["pending"] > 0,
+        "issues":                 IssueListResponse(**issues_data)
     }

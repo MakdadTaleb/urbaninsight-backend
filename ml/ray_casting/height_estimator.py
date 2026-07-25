@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -43,7 +43,7 @@ class BuildingHeightResult:
     valid_rays:        int
     total_rays:        int
     ray_results:       List[RayResult] = field(default_factory=list)
-
+    shadow_candidates: List[dict]      = field(default_factory=list)  # ← أضف
 
 # ─────────────────────────────────────────────────────────────
 # Core Ray Casting Functions (من النوتبوك — Cells 31-34)
@@ -203,6 +203,8 @@ def estimate_height_from_rays(
         "valid_rays":     len(valid_lengths),
         "total_rays":     len(ray_results),
         "ray_results":    ray_results,
+        "gsd":             gsd,
+
     }
 
 
@@ -210,39 +212,181 @@ def estimate_height_from_rays(
 # HITL Status Determination
 # ─────────────────────────────────────────────────────────────
 
+# ── الثوابت (يفترض أنها معرفة في النطاق الأعلى) ──
+MIN_SUN_ELEVATION = 10.0   # درجات
+MIN_HEIGHT_M      = 2.0
+MAX_HEIGHT_M      = 300.0
+
+
+# ═══════════════════════════════════════════════════════════
+# دوال مساعدة داخلية لـ _extract_shadow_candidates
+# ═══════════════════════════════════════════════════════════
+
+def _filter_valid_lengths(ray_results: List[Any], gsd: float) -> List[float]:
+    """
+    يستخرج الأطوال الصالحة فقط (shadow_length_px > 0)
+    ويرتبها تصاعدياً.
+    """
+    lengths_m = sorted([
+        r.shadow_length_px * gsd
+        for r in ray_results
+        if r.shadow_length_px > 0
+    ])
+    return lengths_m
+
+
+def _cluster_lengths(
+    lengths_m: List[float],
+    cluster_tolerance_m: float,
+    min_cluster_size: int = 2,
+) -> List[List[float]]:
+    """
+    يجمع الأطوال المتقاربة في clusters.
+    يتجاهل clusters التي تحتوي على أقل من min_cluster_size عنصر
+    لأن شعاعاً واحداً قد يكون ضوضاء.
+    """
+    if not lengths_m:
+        return []
+
+    clusters: List[List[float]] = [[lengths_m[0]]]
+
+    for length in lengths_m[1:]:
+        if length - clusters[-1][-1] > cluster_tolerance_m:
+            clusters.append([length])
+        else:
+            clusters[-1].append(length)
+
+    # تجاهل الضوضاء: cluster يحتاج شعاعين على الأقل
+    return [c for c in clusters if len(c) >= min_cluster_size]
+
+
+def _build_candidate(cluster: List[float], sun_elevation_deg: float) -> dict:
+    """
+    يبني dict candidate واحد من cluster.
+    """
+    avg_length = sum(cluster) / len(cluster)
+    height_m   = avg_length * math.tan(math.radians(sun_elevation_deg))
+
+    return {
+        "shadow_length_m":    round(avg_length, 1),
+        "estimated_height_m": round(height_m,   1),
+        "ray_count":          len(cluster),
+    }
+
+
+# ═══════════════════════════════════════════════════════════
+# الدالة الرئيسية: _extract_shadow_candidates
+# ═══════════════════════════════════════════════════════════
+
+def _extract_shadow_candidates(
+    ray_results:       List[Any],
+    gsd:               float,
+    sun_elevation_deg: float,
+    cluster_tolerance_m: float = 3.0,
+) -> List[dict]:
+    """
+    يستخرج candidates حقيقيين بـ clustering بسيط.
+
+    فرضيات:
+    - الظلال المتقاربة (<cluster_tolerance_m) تأتي من نفس المصدر.
+    - cluster يحتاج شعاعين على الأقل ليُعتبر موثوقاً (ليس ضوضاء).
+    - نعرض أول مجموعتين فقط (قرار UX).
+    """
+    lengths_m = _filter_valid_lengths(ray_results, gsd)
+
+    if len(lengths_m) < 2:
+        return []
+    
+    clusters = _cluster_lengths(lengths_m, cluster_tolerance_m, min_cluster_size=2)
+
+    # ambiguous حقيقي = مجموعتان أو أكثر موثوقتان
+    if len(clusters) < 2:
+        return []
+
+    candidates = []
+    for cluster in clusters[:2]:
+        candidates.append(_build_candidate(cluster, sun_elevation_deg))
+
+    return candidates
+
+
+# ═══════════════════════════════════════════════════════════
+# دوال مساعدة داخلية لـ determine_shadow_status
+# ═══════════════════════════════════════════════════════════
+
+def _should_check_ambiguous(valid: int, total: int) -> bool:
+    """
+    يحدد ما إذا كانت الحالة تستحق فحص ambiguous.
+
+    نستخدم < (أقل من) بدلاً من <=:
+    - إذا valid == total/2 بالضبط، قد يكون نصف الشعاعات صحيحة
+      والنصف خطأ بسبب ضوضاء، وليس بالضرورة ظلين.
+    """
+    if total <= 0:
+        return False
+    return valid < total / 2
+
+
+def _evaluate_confidence(valid: int, total: int) -> str:
+    """
+    يقيّم مستوى الثقة بناءً على نسبة الشعاعات الصالحة.
+    """
+    ratio = valid / total if total > 0 else 0
+    if ratio >= 0.8:
+        return "high"
+    elif ratio >= 0.5:
+        return "medium"
+    else:
+        return "low"
+
+
+# ═══════════════════════════════════════════════════════════
+# الدالة الرئيسية: determine_shadow_status
+# ═══════════════════════════════════════════════════════════
+
 def determine_shadow_status(
     height_result:     Optional[dict],
     sun_elevation_deg: float,
     skip_estimation:   bool,
-) -> Tuple[str, Optional[str]]:
-
+) -> Tuple[str, Optional[str], List[dict]]:
+    """
+    يرجع (status, confidence, shadow_candidates).
+    shadow_candidates فارغة في كل الحالات إلا ambiguous.
+    """
+    # ── شروط التخطي المبكرة ──
     if skip_estimation or sun_elevation_deg < MIN_SUN_ELEVATION:
-        return "skipped", None
+        return "skipped", None, []
 
     if height_result is None:
-        return "not_found", None
+        return "not_found", None, []
 
-    valid = height_result["valid_rays"]
-    total = height_result["total_rays"]
-    h     = height_result["height_m"]
-    
+    # ── استخراج البيانات ──
+    valid       = height_result["valid_rays"]
+    total       = height_result["total_rays"]
+    h           = height_result["height_m"]
+    ray_results = height_result["ray_results"]
+    gsd = height_result.get("gsd")
+    if gsd is None:
+        logger.warning("GSD missing from height_result — skipping ambiguous check")
+        return "not_found", None, []
+    # ── فحص ambiguous أولاً ──
+    if _should_check_ambiguous(valid, total):
+        candidates = _extract_shadow_candidates(
+            ray_results, gsd, sun_elevation_deg
+        )
+        if candidates:
+            return "ambiguous", "low", candidates
+        else:
+            # الشعاعات فشلت لكن ليس بسبب ظلين واضحين
+            return "not_found", None, []
 
-    if total > 0 and valid <= total / 2:
-        return "ambiguous", "low"
-
+    # ── فحص منطقيّة الارتفاع ──
     if not (MIN_HEIGHT_M <= h <= MAX_HEIGHT_M):
-        return "implausible", None
+        return "implausible", None, []
 
-    # تحديد الثقة بناءً على نسبة الـ rays الناجحة
-    ratio = valid / total if total > 0 else 0
-    if ratio >= 0.8:
-        confidence = "high"
-    elif ratio >= 0.5:
-        confidence = "medium"
-    else:
-        confidence = "low"
-
-    return "found", confidence
+    # ── الحالة الطبيعية: ظل واحد موثوق ──
+    confidence = _evaluate_confidence(valid, total)
+    return "found", confidence, []
 
 
 # ─────────────────────────────────────────────────────────────
@@ -325,7 +469,7 @@ def process_buildings_height(
             )
 
             # 4. تحديد HITL status
-            status, confidence = determine_shadow_status(
+            status, confidence, candidates = determine_shadow_status(
                 height_result, sun_elevation_deg, skip_estimation
             )
 
@@ -349,6 +493,7 @@ def process_buildings_height(
                 shadow_length_m   = shadow_length_m,
                 floors            = floors,
                 height_confidence = confidence,
+                shadow_candidates = candidates,
                 valid_rays        = valid_rays,
                 total_rays        = total_rays,
                 ray_results       = ray_results,

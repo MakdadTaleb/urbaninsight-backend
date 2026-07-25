@@ -1,112 +1,93 @@
-# from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-# from api.auth import get_current_user
-# from api.schemas.hitl import HITLIssuesResponse, ResolveRequest, ResolveResponse
-# from utils.supabase_client import supabase
 
-# router = APIRouter(tags=["hitl"])
+import logging
+from fastapi import APIRouter, Depends, HTTPException, status
+from api.auth import get_current_user
+from api.schemas.hitl import (
+    IssueListResponse,
+    ResolveRequest,
+    ResolveResponse,
+    FinalizeResponse,
+)
+from api.services.hitl_service import (
+    get_image_issues,
+    resolve_issue,
+    finalize_review,
+)
 
-
-# @router.get("/images/{image_id}/issues", response_model=HITLIssuesResponse)
-# async def get_issues(image_id: str, user=Depends(get_current_user)):
-#     try:
-#         response = supabase.table("hitl_issues").select("*").eq(
-#             "image_id", image_id
-#         ).execute()
-
-#         issues = response.data if response.data else []
-#         resolved = len([i for i in issues if i["status"] == "resolved"])
-
-#         return HITLIssuesResponse(
-#             total=len(issues),
-#             resolved=resolved,
-#             issues=issues
-#         )
-#     except Exception as e:
-#         raise HTTPException(status_code=500, detail=str(e))
+router = APIRouter(prefix="/images", tags=["hitl"])
+logger = logging.getLogger(__name__)
 
 
-# @router.get("/buildings/{building_id}/image")
-# async def get_building_image(building_id: str, user=Depends(get_current_user)):
-#     try:
-#         building = supabase.table("buildings").select("*").eq(
-#             "id", building_id
-#         ).single().execute()
+# ── GET /api/images/{image_id}/issues ────────────────────
 
-#         if not building.data:
-#             raise HTTPException(status_code=404, detail="Building not found")
+@router.get(
+    "/{image_id}/issues",
+    response_model=IssueListResponse,
+    summary="Get all HITL issues for an image",
+)
+async def get_issues(image_id: str, user=Depends(get_current_user)) -> IssueListResponse:
+    try:
+        data = await get_image_issues(image_id, user.id)
+        return IssueListResponse(**data)
 
-#         from utils.storage import get_image_url
-#         image = supabase.table("images").select(
-#             "image_path, original_width, original_height"
-#         ).eq("id", building.data["image_id"]).single().execute()
-
-#         return {
-#             "building_id": building_id,
-#             "image_url": get_image_url(image.data["image_path"]),
-#             "original_width": image.data["original_width"],
-#             "original_height": image.data["original_height"],
-#             "bbox_x": building.data["bbox_x"],
-#             "bbox_y": building.data["bbox_y"],
-#             "bbox_width": building.data["bbox_width"],
-#             "bbox_height": building.data["bbox_height"]
-#         }
-#     except HTTPException:
-#         raise
-#     except Exception as e:
-#         raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Access denied")
+    except Exception as e:
+        logger.error(f"get_issues error | image={image_id} | {e}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
-# @router.post("/issues/{issue_id}/resolve", response_model=ResolveResponse)
-# async def resolve_issue(
-#     issue_id: str,
-#     body: ResolveRequest,
-#     user=Depends(get_current_user)
-# ):
-#     try:
-#         # التحقق من وجود الـ issue
-#         issue = supabase.table("hitl_issues").select("*").eq(
-#             "id", issue_id
-#         ).single().execute()
+# ── POST /api/issues/{issue_id}/resolve ──────────────────
 
-#         if not issue.data:
-#             raise HTTPException(status_code=404, detail="Issue not found")
+resolve_router = APIRouter(prefix="/issues", tags=["hitl"])
 
-#         # تحديث القرار
-#         supabase.table("hitl_issues").update({
-#             "status": "resolved",
-#             "resolution": body.resolution,
-#             "resolution_value": str(body.resolution_value) if body.resolution_value else None,
-#             "resolved_at": "now()"
-#         }).eq("id", issue_id).execute()
+@resolve_router.post(
+    "/{issue_id}/resolve",
+    response_model=ResolveResponse,
+    summary="Resolve a single HITL issue",
+)
+async def resolve(issue_id: str, body:ResolveRequest, user=Depends(get_current_user)) -> ResolveResponse:
+    try:
+        data = await resolve_issue(
+            issue_id               = issue_id,
+            user_id                = user.id,
+            action                 = body.action,
+            corrected_height_m     = body.corrected_height_m,
+            selected_shadow_index  = body.selected_shadow_index,
+            corrected_function     = body.corrected_function,
+        )
+        return ResolveResponse(**data)
 
-#         return ResolveResponse(
-#             issue_id=issue_id,
-#             status="resolved"
-#         )
-#     except HTTPException:
-#         raise
-#     except Exception as e:
-#         raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Access denied")
+    except Exception as e:
+        logger.error(f"resolve_issue error | issue={issue_id} | {e}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
-# @router.post("/images/{image_id}/finalize")
-# async def finalize_review(
-#     image_id: str,
-#     background_tasks: BackgroundTasks,
-#     user=Depends(get_current_user)
-# ):
-#     try:
-#         from repositories.images_repository import update_image_status
-#         from api.services.analysis import process_image
-#         from fastapi import BackgroundTasks
+# ── POST /api/images/{image_id}/finalize ─────────────────
 
-#         # إرجاع status لـ processing وإعادة الحساب
-#         await update_image_status(image_id, "processing", 0)
-#         background_tasks.add_task(process_image, image_id)
+@router.post(
+    "/{image_id}/finalize",
+    response_model=FinalizeResponse,
+    summary="Finalize review and trigger recalculation",
+)
+async def finalize(image_id: str, user=Depends(get_current_user)) -> FinalizeResponse:
+    try:
+        data = await finalize_review(image_id, user.id)
+        return FinalizeResponse(**data)
 
-#         return {
-#             "image_id": image_id,
-#             "status": "processing"
-#         }
-#     except Exception as e:
-#         raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Access denied")
+    except Exception as e:
+        logger.error(f"finalize error | image={image_id} | {e}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+

@@ -1,6 +1,8 @@
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
+from api.schemas.hitl import HitlIssue, IssueListResponse
+
 
 class BuildingResult(BaseModel):
     building_id:             str
@@ -16,7 +18,6 @@ class BuildingResult(BaseModel):
     height_confidence:       Optional[str]
     # FR-6
     function:                Optional[str]
-    classification_source:   Optional[str]
     classification_reason:   Optional[str]
     match_distance_m:        Optional[float]
 
@@ -59,3 +60,4 @@ class ImageResultsResponse(BaseModel):
     textual_analysis:   Optional[TextualAnalysis]
     total_buildings:    int
     has_hitl_issues:    bool
+    issues :            IssueListResponse

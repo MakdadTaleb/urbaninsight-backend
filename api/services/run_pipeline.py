@@ -27,10 +27,11 @@ async def process_image(image_id: str) -> None:
         image_bytes, image_array, meta = await _prepare_pipeline_data(image_id)
 
         # FR-2/3 needs the original GeoTIFF bytes, while FR-4 needs the numpy array.
-        buildings, land_use_result = await asyncio.gather(
-            run_building_detection(image_id, image_bytes, meta),
-            run_land_use_segmentation(image_id, image_array, meta),
-        )
+ 
+        buildings       = await run_building_detection(image_id, image_array, meta)
+
+        land_use_result = await run_land_use_segmentation(image_id, image_array, meta)
+
         await update_image_status(image_id, "processing", progress=55)
 
         # FR-5 — shadow detection and height estimation.

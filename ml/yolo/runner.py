@@ -26,14 +26,14 @@ def get_pipeline() -> UrbanInsightPipeline:
             tile_size      = 640,
             overlap        = 0.25,
             conf           = CONF_THRESHOLD,
-            color_transfer = False,
+            color_transfer = True,
             device         = "cpu",  
         )
         logger.info("YOLOv8 pipeline loaded")
     return _pipeline
 
 
-def run_yolo(image_bytes: bytes, meta: dict) -> list:
+def run_yolo(image_raw: np.ndarray, meta: dict) -> list:
     """
     الدالة الرئيسية — تُستدعى من analysis.py
 
@@ -45,7 +45,7 @@ def run_yolo(image_bytes: bytes, meta: dict) -> list:
     pipeline = get_pipeline()
 
     # 1. Inference
-    result = pipeline.predict(image_bytes, draw_mode=None)
+    result = pipeline.predict(image_raw, draw_mode=None)
 
     img_h, img_w = result["image_size"]
 
@@ -141,6 +141,7 @@ def _build_accumulator(det: dict, meta: dict, img_w: int, img_h: int) -> Optiona
             "source_osm_id":         None,
             "match_distance_m":      None,
             "classification_reason": None,
+            "shadow_candidates":      None,
         }
 
     except Exception as e:

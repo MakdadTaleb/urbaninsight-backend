@@ -27,16 +27,19 @@ from ml.OSM.pipeline import run_osm_classification, match_buildings_to_osm
 from repositories.buildings_repository import update_building_function
 from rasterio.transform import array_bounds
 from pyproj import Transformer
+
+THRESHOLD_LOW_DETECTION_CONFIDENCE = 0.40
+
 logger = logging.getLogger(__name__)
 
 
 
 async def run_building_detection(
     image_id:    str,
-    image_bytes: bytes,     # ← كانت image_raw: np.ndarray
+    image_raw:   np.ndarray,     # ← كانت image_raw: np.ndarray
     meta:        dict,
 ) -> list:
-    buildings = run_yolo(image_bytes, meta) 
+    buildings = run_yolo(image_raw, meta) 
     logger.info(f"run_building_detection: {len(buildings)} buildings for image {image_id}")
 
     # ملف GeoJSON واحد لكل الصورة — geometry فقط + building_id
@@ -165,7 +168,7 @@ async def run_shadow_and_height(
         building["shadow_length_m"]   = result.shadow_length_m
         building["floors"]            = result.floors
         building["height_confidence"] = result.height_confidence
-
+        building["shadow_candidates"] = result.shadow_candidates  # ← أضف
         # حفظ بـ DB — فقط لو فيه نتيجة (found أو implausible)
         if result.height_m is not None:
             await update_building_height(
@@ -238,53 +241,6 @@ async def run_function_classification(
     matched = sum(1 for b in buildings if b["function"] is not None)
     logger.info(f"FR-6 complete: {matched}/{len(buildings)} buildings matched to OSM")
     return buildings
-
-async def save_analysis_outputs(image_id: str, buildings: list, osm_data: dict):
-    """حفظ CSV + JSON مربوطين باليوزر عبر image_id"""
-    try:
-        import csv
-        import json
-        import io
-        from utils.storage import upload_file
-
-        # JSON من OSM
-        osm_bytes = json.dumps(osm_data, ensure_ascii=False, indent=2).encode("utf-8")
-        osm_path = await upload_file(osm_bytes, f"{image_id}_osm.json", "application/json")
-
-        # CSV المباني
-        csv_buffer = io.StringIO()
-        writer = csv.DictWriter(csv_buffer, fieldnames=[
-            "building_id", "centroid_lat", "centroid_lng",
-            "footprint_area", "height", "floors",
-            "function", "confidence", "reason"
-        ])
-        writer.writeheader()
-        for b in buildings:
-            height_data = b.get("building_heights", [{}])
-            fn_data = b.get("building_functions", [{}])
-            writer.writerow({
-                "building_id":    b.get("id", ""),
-                "centroid_lat":   b.get("centroid_lat", ""),
-                "centroid_lng":   b.get("centroid_lng", ""),
-                "footprint_area": b.get("footprint_area", ""),
-                "height":         height_data[0].get("height", "") if height_data else "",
-                "floors":         height_data[0].get("floors", "") if height_data else "",
-                "function":       fn_data[0].get("function", "") if fn_data else "",
-                "confidence":     fn_data[0].get("confidence", "") if fn_data else "",
-                "reason":         fn_data[0].get("classification_reason", "") if fn_data else "",
-            })
-        csv_bytes = csv_buffer.getvalue().encode("utf-8")
-        csv_path = await upload_file(csv_bytes, f"{image_id}_buildings.csv", "text/csv")
-
-        supabase.table("images").update({
-            "osm_json_path": osm_path,
-            "csv_path": csv_path,
-        }).eq("id", image_id).execute()
-
-        print(f"✅ Outputs saved for image {image_id}")
-
-    except Exception as e:
-        print(f"⚠️ save_analysis_outputs error: {str(e)}")
 
 async def run_density_metrics(
     image_id:     str,
@@ -392,12 +348,22 @@ def _percentile_normalize(img: np.ndarray) -> np.ndarray:
 
 async def _save_hitl_issues(image_id: str, issues: list) -> None:
     for issue in issues:
+        # بيانات إضافية حسب النوع
+        resolution_value = {}
+
+        if issue["type"] == "ambiguous_shadow":
+            resolution_value["candidates"] = issue.get("candidates", [])
+
+        elif issue["type"] == "implausible_height":
+            resolution_value["current_height"] = issue.get("current_height")
+
         supabase.table("hitl_issues").insert({
-            "image_id":    image_id,
-            "building_id": issue.get("building_id"),
-            "fr":          issue["fr"],
-            "type":        issue["type"],
-            "status":      "pending",
+            "image_id":        image_id,
+            "building_id":     issue.get("building_id"),
+            "fr":              issue["fr"],
+            "type":            issue["type"],
+            "status":          "pending",
+            "resolution_value": resolution_value or None,
         }).execute()
 
 
@@ -407,9 +373,9 @@ def collect_hitl_issues(buildings: list) -> list:
     for b in buildings:
         bid = b["building_id"]
 
-        # FR-2 — ثقة منخفضة
+        # FR-2 — ثقة كشف منخفضة
         conf = b.get("detection_confidence")
-        if conf is not None and conf < 0.60:
+        if conf is not None and conf < THRESHOLD_LOW_DETECTION_CONFIDENCE:
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-2",
@@ -418,33 +384,37 @@ def collect_hitl_issues(buildings: list) -> list:
 
         # FR-5 — shadow status
         shadow = b.get("shadow_status")
-        if shadow == "not_found":
+
+        if shadow == "implausible":
             issues.append({
-                "building_id": bid,
-                "fr":          "FR-5",
-                "type":        "no_shadow_found",
+                "building_id":    bid,
+                "fr":             "FR-5",
+                "type":           "implausible_height",
+                "current_height": b.get("height_m"),
             })
+        
+        elif shadow == "not_found":
+            issues.append({
+                "building_id":    bid,
+                "fr":             "FR-5",
+                "type":           "no_shadow_found",
+                "current_height": b.get("height_m"),  # None لو not_found
+            })
+        
         elif shadow == "ambiguous":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-5",
                 "type":        "ambiguous_shadow",
-                "candidates":  b.get("shadow_candidates"),
-            })
-        elif shadow == "implausible":
-            issues.append({
-                "building_id": bid,
-                "fr":          "FR-5",
-                "type":        "implausible_height",
-                "current_height": b.get("height_m"),
+                "candidates":  b.get("shadow_candidates", []),
             })
 
-        # FR-6 — ثقة وظيفة منخفضة
-        if b.get("classification_source") in ("statistical_default", "no_data"):
+        # FR-6 — ما فيه وظيفة من OSM
+        if b.get("classification_source") == "no_data":
             issues.append({
                 "building_id": bid,
                 "fr":          "FR-6",
-                "type":        "low_function_confidence",
+                "type":        "no_function_data",
             })
 
     return issues

@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from io import BytesIO
 import asyncio
+import json
 
 BUCKET = os.getenv("STORAGE_BUCKET", "urbaninsight-images")
 
@@ -182,3 +183,37 @@ async def update_image_thumbnail(image_id: str, thumbnail_path: str) -> None:
     supabase.table("images").update({
         "thumbnail_path": thumbnail_path
     }).eq("id", image_id).execute()
+
+async def _remove_building_from_geojson(mask_path: str, building_id: str) -> None:
+    """يحمّل الـ GeoJSON من Storage، يحذف الـ feature، يرفعه مجدداً."""
+
+    try:
+        # تحميل الملف الحالي
+        raw = supabase.storage.from_(BUCKET).download(mask_path)
+        geojson = json.loads(raw)
+
+        # إزالة الـ feature الخاص بهذا المبنى
+        original_count = len(geojson["features"])
+        geojson["features"] = [
+            f for f in geojson["features"]
+            if f["properties"].get("building_id") != building_id
+        ]
+        new_count = len(geojson["features"])
+
+        # رفع الملف المحدّث
+        updated_bytes = json.dumps(geojson).encode("utf-8")
+        
+        supabase.storage.from_(BUCKET).update(
+            path=mask_path,
+            file=updated_bytes,
+            file_options={"content-type": "application/geo+json"},
+        )
+
+        logger.info(
+            f"GeoJSON updated: removed building {building_id} "
+            f"({original_count} → {new_count} features)"
+        )
+    except Exception as e:
+        # لا نوقف العملية لو فشل تحديث الـ GeoJSON
+        # المبنى محذوف من DB وهذا الأهم
+        logger.error(f"_remove_building_from_geojson error: {e}")

@@ -3,6 +3,7 @@ UrbanInsight — YOLOv8 Inference Pipeline
 """
 
 import io
+import os
 import logging
 import tempfile
 import cv2
@@ -11,10 +12,11 @@ import rasterio
 from pathlib import Path
 from ultralytics import YOLO
 from typing import Optional, Tuple, List, Union
-from ml.yolo.color_transfer import needs_color_transfer, color_transfer_lab
 
 logger = logging.getLogger(__name__)
 
+SN2_MEAN = np.array([84.429, 80.701, 79.379], dtype=np.float32)
+SN2_STD  = np.array([59.752, 57.528, 56.581], dtype=np.float32)
 
 
 class UrbanInsightPipeline:
@@ -27,12 +29,16 @@ class UrbanInsightPipeline:
         conf:           float = 0.25,
         device:         str   = "cpu",
         color_transfer: bool  = True,
+        sn2_mean: np.ndarray  = SN2_MEAN,
+        sn2_std:  np.ndarray  = SN2_STD,
         
     ):
         self.tile_size      = tile_size
         self.step           = int(tile_size * (1 - overlap))
         self.conf           = conf
         self.color_transfer = color_transfer
+        self.sn2_mean       = sn2_mean
+        self.sn2_std        = sn2_std
         self._tmp_dir       = tempfile.mkdtemp()
         self.model          = YOLO(str(weights_path))
         self.device         = device
@@ -43,7 +49,7 @@ class UrbanInsightPipeline:
 
     def predict(
         self,
-        image_raw: Union[str, bytes, bytearray, memoryview, np.ndarray],
+        image_raw: np.ndarray,
         draw_mode:  Optional[str] = None,
         mask_color: Tuple = (99, 102, 241),
         bbox_color: Tuple = (250, 204, 21),
@@ -53,21 +59,13 @@ class UrbanInsightPipeline:
         source: image path (str) أو image bytes
         draw_mode: 'mask' | 'bbox' | None — في production نضعها None
         """
-        if isinstance(image_raw, np.ndarray):
-            img = self._normalize(image_raw)
-        elif isinstance(image_raw, (str, bytes, bytearray, memoryview)):
-            img = self._load_image(image_raw)
-        else:
-            raise TypeError(
-                f"Unsupported image type: {type(image_raw).__name__}"
-            )
-
+        img = self._normalize(image_raw)
         if img is None:
             raise ValueError("Failed to load image")
 
         h, w = img.shape[:2]
 
-        img_processed = color_transfer_lab(img) 
+        img_processed = self._color_transfer(img) if self.color_transfer else img.copy()
         detections, tiles_n = self._run_inference(img_processed)
 
         img_result = None
@@ -86,16 +84,6 @@ class UrbanInsightPipeline:
     # ── Private ──────────────────────────────────────────────────
 
     def _normalize(self, img: np.ndarray) -> np.ndarray:
-        if not isinstance(img, np.ndarray):
-            raise TypeError(
-                f"_normalize expects numpy.ndarray, got {type(img).__name__}"
-            )
-
-        if img.ndim == 2:
-            img = np.stack([img, img, img], axis=-1)
-        elif img.ndim == 3 and img.shape[2] == 4:
-            img = img[:, :, :3]
-
         if img.dtype == np.uint8:
             return img
         img = img.astype(np.float32)
@@ -110,6 +98,19 @@ class UrbanInsightPipeline:
                 (band - p2) / max(p98 - p2, 1e-6) * 255, 0, 255)
         return img.astype(np.uint8)
 
+    def _color_transfer(self, img: np.ndarray) -> np.ndarray:
+        src = img.astype(np.float32)
+        out = src.copy()
+        for i in range(3):
+            src_mean = src[:, :, i].mean()
+            src_std  = src[:, :, i].std()
+            if src_std < 1e-6:
+                continue
+            out[:, :, i] = (
+                (src[:, :, i] - src_mean) / src_std
+                * self.sn2_std[i] + self.sn2_mean[i]
+            )
+        return np.clip(out, 0, 255).astype(np.uint8)
 
     def _run_inference(self, img: np.ndarray) -> Tuple[List[dict], int]:
         h, w       = img.shape[:2]
@@ -191,15 +192,11 @@ class UrbanInsightPipeline:
         return img
     
 
-    def _load_image(
-        self,
-        source: Union[str, bytes, bytearray, memoryview],
-    ) -> Optional[np.ndarray]:
+    def _load_image(self, source: Union[str, bytes]) -> Optional[np.ndarray]:
         try:
-            if isinstance(source, (bytes, bytearray, memoryview)):
-                # GeoTIFF bytes مباشرة بدون temp file
-                raw_bytes = bytes(source)
-                with rasterio.open(io.BytesIO(raw_bytes)) as src:
+            if isinstance(source, bytes):
+                # bytes مباشرة بدون temp file
+                with rasterio.open(io.BytesIO(source)) as src:
                     if src.count >= 3:
                         img = src.read([1, 2, 3]).transpose(1, 2, 0)
                     else:

@@ -1,6 +1,7 @@
 import logging
 from typing import Optional
 
+from utils.storage import _remove_building_from_geojson
 from utils.supabase_client import supabase
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,32 @@ async def exclude_building(building_id: str) -> None:
     except Exception as e:
         logger.error(f"exclude_building error: {e}")
         raise
+
+async def delete_building(building_id: str) -> None:
+    """يحذف المبنى من DB ويزيله من الـ GeoJSON بالـ Storage."""
+    
+    # 1. جلب image_id و mask_path من DB قبل الحذف
+    building_resp = (
+        supabase.table("buildings")
+        .select("image_id, mask_path")
+        .eq("id", building_id)
+        .single()
+        .execute()
+    )
+    if not building_resp.data:
+        raise ValueError(f"Building {building_id} not found")
+    
+    image_id  = building_resp.data["image_id"]
+    mask_path = building_resp.data["mask_path"]
+
+    # 2. حذف من DB (cascade تلقائي لـ heights و functions)
+    supabase.table("buildings").delete().eq("id", building_id).execute()
+
+    # 3. تحديث GeoJSON بالـ Storage — إزالة الـ feature الخاص بهذا المبنى
+    if mask_path:
+        await _remove_building_from_geojson(mask_path, building_id)
+
+    logger.info(f"Building {building_id} deleted from DB + GeoJSON")
 
 
 

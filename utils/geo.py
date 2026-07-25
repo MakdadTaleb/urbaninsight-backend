@@ -129,4 +129,8 @@ def load_image_array(image_bytes: bytes) -> np.ndarray:
         else:
             band = src.read(1)
             img = np.stack([band, band, band], axis=-1)
+    
+        if src.dtypes[0] == 'uint8':
+            return img.astype(np.uint8)
+
     return img.astype(np.float32)
