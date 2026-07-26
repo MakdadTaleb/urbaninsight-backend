@@ -6,13 +6,15 @@ from typing import List
 
 logger = logging.getLogger(__name__)
 
-MERGE_THRESHOLD = 0.05  
+MERGE_THRESHOLD = 0.05
+TOUCH_DILATE_PX = 3   # جديد: بكسلات النفخ لمسك حالة "متلامسين بالضبط عند حد tile"
 
 
 def merge_detections(
     detections: List[dict],
     img_shape:  tuple,
     iou_threshold: float = MERGE_THRESHOLD,
+    touch_dilate_px: int = TOUCH_DILATE_PX,
 ) -> List[dict]:
     """
     يدمج الـ masks المتداخلة بدل حذفها.
@@ -20,6 +22,12 @@ def merge_detections(
 
     detections : list of {'mask_px': np.array, 'bbox': [...], 'conf': float}
     img_shape  : (height, width)
+
+    touch_dilate_px (جديد): إحداثيات الـ tiling المتراكبة (overlap) ممكن
+    تقسم نفس البناية لقطعتين ملتصقتين بالضبط عند حد الـ tile، بصفر تراكب
+    مساحي بينهم (IoU=0) — عتبة IoU وحدها ما بتمسك هيدي الحالة. بننفخ كل
+    mask بمقدار صغير قبل فحص التقاطع لمسك التلامس، بدون التأثير على
+    عتبة IoU الأصلية للحالات المتراكبة فعلياً.
     """
     n = len(detections)
     if n == 0:
@@ -34,6 +42,10 @@ def merge_detections(
         cv2.fillPoly(m, [np.array(det["mask_px"], dtype=np.int32)], 1)
         masks.append(m)
 
+    # نسخة منفوخة قليلاً من كل mask — لمسك حالة "متلامسين بالضبط" فقط
+    kernel = np.ones((touch_dilate_px * 2 + 1, touch_dilate_px * 2 + 1), np.uint8)
+    dilated_masks = [cv2.dilate(m, kernel) for m in masks]
+
     # Union-Find
     parent = list(range(n))
 
@@ -46,11 +58,12 @@ def merge_detections(
     def union(x, y):
         parent[find(x)] = find(y)
 
-    # أي maskان يتداخلان → ادمجهما
+    # أي maskان يتداخلان أو يتلامسان (بعد النفخ) → ادمجهما
     for i in range(n):
         for j in range(i + 1, n):
             iou = _compute_iou(masks[i], masks[j])
-            if iou > iou_threshold:
+            touching = bool(np.logical_and(dilated_masks[i], dilated_masks[j]).any())
+            if iou > iou_threshold or touching:
                 union(i, j)
 
     # اجمع كل masks في نفس المجموعة
@@ -84,7 +97,7 @@ def merge_detections(
 
     logger.info(
         f"merge_detections: {n} detections → {len(merged)} buildings "
-        f"(threshold={iou_threshold})"
+        f"(threshold={iou_threshold}, touch_dilate_px={touch_dilate_px})"
     )
     return merged
 

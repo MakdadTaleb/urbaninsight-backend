@@ -13,6 +13,8 @@ from pathlib import Path
 from ultralytics import YOLO
 from typing import Optional, Tuple, List, Union
 
+from ml.yolo.color_transfer import needs_color_transfer, color_transfer_lab
+
 logger = logging.getLogger(__name__)
 
 SN2_MEAN = np.array([84.429, 80.701, 79.379], dtype=np.float32)
@@ -65,7 +67,14 @@ class UrbanInsightPipeline:
 
         h, w = img.shape[:2]
 
-        img_processed = self._color_transfer(img) if self.color_transfer else img.copy()
+        # v2: تصحيح شرطي بالأرقام (Z-score متوسط+تباين) بدل تطبيق دائم —
+        # needs_color_transfer/color_transfer_lab من ml/yolo/color_transfer.py
+        # (LAB + مرجع دراسة SpaceNet2 الحقيقية + Histogram Matching)
+        if self.color_transfer and needs_color_transfer(img):
+            img_processed = color_transfer_lab(img)
+        else:
+            img_processed = img.copy()
+
         detections, tiles_n = self._run_inference(img_processed)
 
         img_result = None
@@ -97,20 +106,6 @@ class UrbanInsightPipeline:
             img[:, :, i] = np.clip(
                 (band - p2) / max(p98 - p2, 1e-6) * 255, 0, 255)
         return img.astype(np.uint8)
-
-    def _color_transfer(self, img: np.ndarray) -> np.ndarray:
-        src = img.astype(np.float32)
-        out = src.copy()
-        for i in range(3):
-            src_mean = src[:, :, i].mean()
-            src_std  = src[:, :, i].std()
-            if src_std < 1e-6:
-                continue
-            out[:, :, i] = (
-                (src[:, :, i] - src_mean) / src_std
-                * self.sn2_std[i] + self.sn2_mean[i]
-            )
-        return np.clip(out, 0, 255).astype(np.uint8)
 
     def _run_inference(self, img: np.ndarray) -> Tuple[List[dict], int]:
         h, w       = img.shape[:2]
