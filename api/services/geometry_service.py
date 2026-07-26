@@ -3,14 +3,14 @@
 # مسؤولية واحدة: العمليات الهندسية على المباني (add/update/delete)
 # ═══════════════════════════════════════════════════════════
 
-from __future__ import annotations
-
+import asyncio
 import json
 import logging
 import math
 import uuid
 from typing import List, Optional, Tuple
 
+from api.services.hitl_service import _recalculate_after_corrections
 from utils.supabase_client import supabase
 from utils.storage import BUCKET
 
@@ -150,45 +150,42 @@ def validate_area(area_m2: float) -> Tuple[bool, str]:
 # GeoJSON Storage Operations — مسؤولية واحدة
 # ─────────────────────────────────────────────────────────
 
-def _load_geojson(mask_path: str) -> dict:
-    """يحمّل الـ GeoJSON من Storage."""
-    raw = supabase.storage.from_(BUCKET).download(mask_path)
+async def _load_geojson(mask_path: str) -> dict:
+    raw = await asyncio.to_thread(
+        supabase.storage.from_(BUCKET).download, mask_path
+    )
     return json.loads(raw)
 
-
-def _save_geojson(mask_path: str, geojson: dict) -> None:
-    """يرفع الـ GeoJSON المحدّث للـ Storage."""
+async def _save_geojson(mask_path: str, geojson: dict) -> None:
     updated_bytes = json.dumps(geojson).encode("utf-8")
-    supabase.storage.from_(BUCKET).update(
-        path         = mask_path,
-        file         = updated_bytes,
-        file_options = {"content-type": "application/geo+json"},
+    await asyncio.to_thread(
+        supabase.storage.from_(BUCKET).update,
+        path=mask_path,
+        file=updated_bytes,
+        file_options={"content-type": "application/geo+json"},
     )
 
 
 def _add_feature_to_geojson(
-    mask_path:   str,
+    geojson ,
     building_id: str,
     geometry:    dict,
 ) -> None:
     """يضيف feature جديد للـ GeoJSON."""
-    geojson = _load_geojson(mask_path)
     geojson["features"].append({
         "type":       "Feature",
         "geometry":   geometry,
         "properties": {"building_id": building_id},
     })
-    _save_geojson(mask_path, geojson)
     logger.debug(f"GeoJSON: added building {building_id}")
 
 
 def _update_feature_in_geojson(
-    mask_path:   str,
+    geojson,
     building_id: str,
     geometry:    dict,
 ) -> None:
     """يحدّث geometry مبنى موجود بالـ GeoJSON."""
-    geojson  = _load_geojson(mask_path)
     updated  = False
 
     for feature in geojson["features"]:
@@ -205,20 +202,17 @@ def _update_feature_in_geojson(
             "properties": {"building_id": building_id},
         })
 
-    _save_geojson(mask_path, geojson)
     logger.debug(f"GeoJSON: updated building {building_id}")
 
 
-def _remove_feature_from_geojson(mask_path: str, building_id: str) -> None:
+def _remove_feature_from_geojson(geojson , building_id: str) -> None:
     """يحذف feature من الـ GeoJSON."""
-    geojson = _load_geojson(mask_path)
     before  = len(geojson["features"])
     geojson["features"] = [
         f for f in geojson["features"]
         if f["properties"].get("building_id") != building_id
     ]
     after = len(geojson["features"])
-    _save_geojson(mask_path, geojson)
     logger.debug(f"GeoJSON: removed building {building_id} ({before}→{after} features)")
 
 
@@ -243,7 +237,7 @@ def _get_image_mask_path(image_id: str) -> Optional[str]:
 async def _handle_update(
     change:    dict,
     image_id:  str,
-    mask_path: str,
+    geojson,
 ) -> dict:
     """يعدّل geometry مبنى موجود."""
     building_id = change.get("building_id")
@@ -273,7 +267,7 @@ async def _handle_update(
     }).eq("id", building_id).eq("image_id", image_id).execute()
 
     # تحديث GeoJSON
-    _update_feature_in_geojson(mask_path, building_id, geometry)
+    _update_feature_in_geojson(geojson, building_id, geometry)
 
     logger.info(
         f"update: building={building_id} | "
@@ -286,6 +280,7 @@ async def _handle_add(
     change:    dict,
     image_id:  str,
     mask_path: str,
+    geojson ,
 ) -> dict:
     """يضيف مبنى جديد رسمه المستخدم يدوياً."""
     geometry = change.get("geometry", {})
@@ -311,14 +306,14 @@ async def _handle_add(
         "centroid_lng":       lng,
         "footprint_area":     area_m2,
         "shape_ratio":        shape_ratio,
-        "detection_confidence": 1.0,   # يدوي = ثقة كاملة
+        "detection_confidence": 1.0,  
         "mask_path":          mask_path,
         "bbox_x":             0, "bbox_y": 0,
         "bbox_width":         0, "bbox_height": 0,
     }).execute()
 
     # إضافة للـ GeoJSON
-    _add_feature_to_geojson(mask_path, building_id, geometry)
+    _add_feature_to_geojson(geojson, building_id, geometry)
 
     logger.info(
         f"add: new building={building_id} | "
@@ -330,7 +325,7 @@ async def _handle_add(
 async def _handle_delete(
     change:    dict,
     image_id:  str,
-    mask_path: str,
+    geojson ,
 ) -> dict:
     """يحذف مبنى من DB + GeoJSON."""
     building_id = change.get("building_id")
@@ -350,16 +345,17 @@ async def _handle_delete(
         raise ValueError(f"Building {building_id} not found in image {image_id}")
 
     # حذف من الجداول المرتبطة
-    supabase.table("building_heights").delete().eq("building_id", building_id).execute()
-    supabase.table("building_functions").delete().eq("building_id", building_id).execute()
-    supabase.table("hitl_issues").delete().eq("building_id", building_id).execute()
     supabase.table("buildings").delete().eq("id", building_id).execute()
 
     # حذف من GeoJSON
-    _remove_feature_from_geojson(mask_path, building_id)
+    _remove_feature_from_geojson(geojson, building_id)
 
     logger.info(f"delete: building={building_id} removed from DB + GeoJSON")
-    return {"action": "delete", "building_id": building_id}
+
+    return {
+        "action": "delete",
+        "building_id": building_id
+    }
 
 
 # ─────────────────────────────────────────────────────────
@@ -399,43 +395,38 @@ async def apply_geometry_changes(
     if not mask_path:
         raise ValueError(f"No buildings GeoJSON found for image {image_id}")
 
-    # dispatch handlers
-    handlers = {
-        "update": _handle_update,
-        "add":    _handle_add,
-        "delete": _handle_delete,
-    }
+    geojson = await _load_geojson(mask_path)
 
-    results  = []
-    errors   = []
+    results = []
+    errors  = []
 
     for i, change in enumerate(changes):
         action = change.get("action")
-
-        if action not in handlers:
-            errors.append({
-                "index":  i,
-                "action": action,
-                "error":  f"Unknown action '{action}' — must be update/add/delete",
-            })
-            continue
-
         try:
-            result = await handlers[action](change, image_id, mask_path)
+            if action == "update":
+                result = await _handle_update(change, image_id, geojson)
+            elif action == "add":
+                result = await _handle_add(change, image_id, mask_path, geojson)
+            elif action == "delete":
+                result = await _handle_delete(change, image_id, geojson)
             results.append(result)
-
-        except ValueError as e:
-            logger.warning(f"change[{i}] {action} failed: {e}")
-            errors.append({"index": i, "action": action, "error": str(e)})
-
         except Exception as e:
-            logger.error(f"change[{i}] {action} unexpected error: {e}")
-            errors.append({"index": i, "action": action, "error": "Internal error"})
+            errors.append({"index": i, "action": action, "error": str(e)})
 
     logger.info(
         f"apply_geometry_changes: image={image_id} | "
         f"applied={len(results)} | failed={len(errors)}"
     )
+
+    if results:
+        await _save_geojson(mask_path, geojson)
+
+    # إعادة حساب FR-8 لو فيه add أو delete
+    if any(r["action"] in ("add", "delete") for r in results):
+        try:
+            await _recalculate_after_corrections(image_id)
+        except Exception as e:
+            logger.error(f"recalculate failed: {e}")
 
     return {
         "applied":  len(results),

@@ -203,7 +203,6 @@ async def resolve_issue(
     elif action == "delete":
         # FR-2: مو مبنى — احذفه من DB
         await delete_building(building_id)
-        await _mark_issue(issue_id, "resolved", {"action": "deleted"})
         recalculated = True
 
     elif action == "set_height":
