@@ -88,3 +88,9 @@ class FinalizeResponse(BaseModel):
     status:         str
     pdf_ready:      bool
     corrections_applied: int
+
+
+class IgnoreAllResponse(BaseModel):
+    image_id:      str
+    ignored_count: int
+    status:        str

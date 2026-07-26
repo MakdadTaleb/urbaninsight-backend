@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from api.auth import get_current_user
 from api.schemas.hitl import (
+    IgnoreAllResponse,
     IssueListResponse,
     ResolveRequest,
     ResolveResponse,
@@ -10,6 +11,7 @@ from api.schemas.hitl import (
 )
 from api.services.hitl_service import (
     get_image_issues,
+    ignore_all_issues,
     resolve_issue,
     finalize_review,
 )
@@ -91,3 +93,26 @@ async def finalize(image_id: str, user=Depends(get_current_user)) -> FinalizeRes
 
 
 
+
+
+
+@router.post(
+    "/{image_id}/issues/ignore-all",
+    response_model=IgnoreAllResponse,
+    summary="Ignore all pending HITL issues at once",
+)
+async def ignore_all(
+    image_id: str,
+    user=Depends(get_current_user),
+) -> IgnoreAllResponse:
+    try:
+        data = await ignore_all_issues(image_id, user.id)
+        return IgnoreAllResponse(**data)
+
+    except ValueError as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(e))
+    except PermissionError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Access denied")
+    except Exception as e:
+        logger.error(f"ignore_all error | image={image_id} | {e}")
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))

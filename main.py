@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from api.routes.hitl import router as hitl_router, resolve_router
-from api.routes import auth, dashboard, images, reports, hitl
+from api.routes import auth, dashboard, geometry, images, reports, hitl
 from api.limiter import limiter
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -47,6 +47,7 @@ api.include_router(images.router, prefix="/api")
 api.include_router(dashboard.router, prefix="/api")
 api.include_router(hitl_router,    prefix="/api")
 api.include_router(resolve_router, prefix="/api")
+api.include_router(geometry.router, prefix="/api")
 
 
 @api.get("/health")

@@ -334,6 +334,46 @@ async def finalize_review(image_id: str, user_id: str) -> dict:
     }
 
 
+async def ignore_all_issues(image_id: str, user_id: str) -> dict:
+    """
+    يتجاهل كل الـ issues الـ pending دفعة واحدة.
+    """
+    # تحقق من ownership
+    image_resp = (
+        supabase.table("images")
+        .select("id, user_id")
+        .eq("id", image_id)
+        .single()
+        .execute()
+    )
+    if not image_resp.data:
+        raise ValueError(f"Image {image_id} not found")
+    if image_resp.data["user_id"] != user_id:
+        raise PermissionError("Access denied")
+
+    # تحديث كل الـ pending issues دفعة واحدة
+    result = (
+        supabase.table("hitl_issues")
+        .update({
+            "status":           "ignored",
+            "resolution":       "ignored",
+            "resolution_value": {"action": "bulk_ignored"},
+        })
+        .eq("image_id", image_id)
+        .eq("status", "pending")
+        .execute()
+    )
+
+    ignored_count = len(result.data) if result.data else 0
+
+    logger.info(f"ignore_all_issues: image={image_id} | ignored={ignored_count}")
+
+    return {
+        "image_id":      image_id,
+        "ignored_count": ignored_count,
+        "status":        "all_ignored",
+    }
+
 # ─────────────────────────────────────────────────────────
 # Private helpers
 # ─────────────────────────────────────────────────────────
@@ -356,21 +396,44 @@ async def _apply_manual_height(
     issue_id:    str,
     height_m:    float,
 ) -> None:
-    """يطبق ارتفاع يدوي ويحسب الطوابق تلقائياً."""
+    """يطبق ارتفاع يدوي — insert لو ما فيه row، update لو موجود."""
     floors = max(1, round(height_m / FLOOR_HEIGHT_M))
-    supabase.table("building_heights").upsert({
-        "building_id":    building_id,
-        "height":         height_m,
-        "floors":         floors,
-        "status":  "manual",
+
+    data = {
+        "building_id":      building_id,
+        "height":           height_m,
+        "floors":           floors,
+        "status":           "manual",
         "confidence_level": "high",
-    }, on_conflict="building_id").execute()
+    }
+
+    # تحقق إذا فيه row موجود
+    existing = (
+        supabase.table("building_heights")
+        .select("id")
+        .eq("building_id", building_id)
+        .maybe_single()
+        .execute()
+    )
+
+    if existing and existing.data:
+        # row موجود → update
+        supabase.table("building_heights").update(data).eq(
+            "building_id", building_id
+        ).execute()
+    else:
+        # ما فيه row → insert
+        supabase.table("building_heights").insert(data).execute()
+
     await _mark_issue(issue_id, "resolved", {
         "action":   "manual_height",
         "height_m": height_m,
         "floors":   floors,
     })
-    logger.info(f"Manual height applied: building={building_id} h={height_m}m floors={floors}")
+    logger.info(
+        f"Manual height applied: building={building_id} "
+        f"h={height_m}m floors={floors}"
+    )
 
 
 async def _apply_manual_function(

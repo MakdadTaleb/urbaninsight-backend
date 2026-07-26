@@ -473,18 +473,19 @@ def process_buildings_height(
                 height_result, sun_elevation_deg, skip_estimation
             )
 
-            if status == "found":
+            if status == "not_found":
+                height_m = shadow_length_m = floors = None
+                valid_rays = height_result["valid_rays"] if height_result else 0
+                total_rays = height_result["total_rays"] if height_result else 0
+                ray_results = height_result["ray_results"] if height_result else []
+            else:
                 height_m        = height_result["height_m"]
                 shadow_length_m = height_result["shadow_length_m"]
                 floors          = max(1, round(height_m / FLOOR_HEIGHT_M))
                 valid_rays      = height_result["valid_rays"]
                 total_rays      = height_result["total_rays"]
                 ray_results     = height_result["ray_results"]
-            else:
-                height_m = shadow_length_m = floors = None
-                valid_rays = height_result["valid_rays"] if height_result else 0
-                total_rays = height_result["total_rays"] if height_result else 0
-                ray_results = height_result["ray_results"] if height_result else []
+
 
             results.append(BuildingHeightResult(
                 building_id       = bid,
