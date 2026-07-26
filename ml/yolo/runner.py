@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 CONF_THRESHOLD    = 0.25
 HITL_THRESHOLD    = 0.60
 WEIGHTS_PATH      = "models/yolo-seg8-building-detection-FR3&4.pt"
-MERGE_THRESHOLD   = 0.05
+MERGE_THRESHOLD = 0.15
 
 # تحميل الموديل مرة واحدة عند بدء الـ worker
 _pipeline: Optional[UrbanInsightPipeline] = None

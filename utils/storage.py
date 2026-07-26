@@ -7,6 +7,7 @@ import numpy as np
 from io import BytesIO
 import asyncio
 import json
+import httpx
 
 BUCKET = os.getenv("STORAGE_BUCKET", "urbaninsight-images")
 
@@ -33,14 +34,112 @@ async def upload_geotiff(contents: bytes, filename: str, user_id: str) -> str:
         raise
 
 async def download_file(file_path: str) -> bytes:
+    """
+    تنزيل ملف من Supabase Storage بمهلة قراءة طويلة
+    مع إعادة المحاولة عند أخطاء الاتصال المؤقتة.
+    """
+    max_attempts = 3
+
+    timeout = httpx.Timeout(
+        connect=30.0,
+        read=300.0,
+        write=30.0,
+        pool=30.0,
+    )
+
     try:
-        response = await asyncio.to_thread(
-            supabase.storage.from_(BUCKET).download, file_path
+        # إنشاء رابط مؤقت للملف الخاص.
+        signed_response = await asyncio.to_thread(
+            supabase.storage
+            .from_(BUCKET)
+            .create_signed_url,
+            file_path,
+            1800,
         )
-        logger.info(f"download_file: {len(response)/1024/1024:.1f}MB ← {file_path}")
-        return response
-    except Exception as e:
-        logger.error(f"download_file error: {e}")
+
+        if isinstance(signed_response, dict):
+            signed_url = (
+                signed_response.get("signedURL")
+                or signed_response.get("signedUrl")
+                or signed_response.get("signed_url")
+            )
+        else:
+            signed_url = getattr(
+                signed_response,
+                "signed_url",
+                None,
+            )
+
+        if not signed_url:
+            raise RuntimeError(
+                f"Could not create signed URL for: {file_path}"
+            )
+
+        async with httpx.AsyncClient(
+            timeout=timeout,
+            follow_redirects=True,
+            http2=False,
+        ) as client:
+
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    logger.info(
+                        "download_file: attempt %d/%d → %s",
+                        attempt,
+                        max_attempts,
+                        file_path,
+                    )
+
+                    response = await client.get(signed_url)
+                    response.raise_for_status()
+
+                    contents = response.content
+
+                    if not contents:
+                        raise RuntimeError(
+                            f"Downloaded file is empty: {file_path}"
+                        )
+
+                    logger.info(
+                        "download_file: %.1fMB ← %s",
+                        len(contents) / 1024 / 1024,
+                        file_path,
+                    )
+
+                    return contents
+
+                except (
+                    httpx.ReadTimeout,
+                    httpx.ConnectTimeout,
+                    httpx.RemoteProtocolError,
+                    httpx.NetworkError,
+                ) as exc:
+
+                    if attempt == max_attempts:
+                        raise
+
+                    wait_seconds = 2 ** (attempt - 1)
+
+                    logger.warning(
+                        "download_file: attempt %d failed: %s. "
+                        "Retrying after %d seconds",
+                        attempt,
+                        exc,
+                        wait_seconds,
+                    )
+
+                    await asyncio.sleep(wait_seconds)
+
+        raise RuntimeError(
+            f"Failed to download file: {file_path}"
+        )
+
+    except Exception as exc:
+        logger.exception(
+            "download_file error for %s: %s",
+            file_path,
+            exc,
+        )
         raise
 
 async def get_image_url(image_path: str) -> str:
