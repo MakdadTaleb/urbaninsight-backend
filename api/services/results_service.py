@@ -113,13 +113,16 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
         }
 
     # ── 6. Density + Textual Analysis ─────────────────────
-    metrics_raw = (
-        supabase.table("analysis_metrics")
-        .select("*")
-        .eq("image_id", image_id)
-        .maybe_single()
-        .execute()
-    ).data
+    try:
+        metrics_raw = (
+            supabase.table("analysis_metrics")
+            .select("*")
+            .eq("image_id", image_id)
+            .maybe_single()
+            .execute()
+        ).data
+    except Exception:
+        metrics_raw = None
 
     density = None
     textual_analysis = None

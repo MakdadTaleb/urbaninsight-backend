@@ -5,6 +5,8 @@ from fastapi import APIRouter, UploadFile, File, Depends, HTTPException,APIRoute
 from fastapi.responses import StreamingResponse
 from api.auth import get_current_user
 from api.services.image_upload_service import handle_image_upload, handle_metadata_file
+from api.services.report_service import create_report
+from api.services.report_service import create_report
 from utils.storage import get_signed_url
 from utils.supabase_client import supabase
 from api.schemas.image import (
@@ -173,21 +175,24 @@ async def get_results(image_id: str,user=Depends(get_current_user)) -> ImageResu
 
 
 # ============================================================
-# GET /api/images/{id}/file
+# GET /api/images/{id}/reports
 # ============================================================
 
-# @router.get("/{image_id}/file", response_model=ImageFileResponse)
-# async def get_image_file(image_id: str, user=Depends(get_current_user)):
-#     image = await get_image_by_id(image_id, user.id)
-#     if not image:
-#         raise HTTPException(status_code=404, detail="Image not found")
 
-#     url = await get_image_url(image["image_path"])
-#     return ImageFileResponse(
-#         image_url=url,
-#         original_width=image.get("original_width", 0),
-#         original_height=image.get("original_height", 0)
-#     )
+@router.post("/{image_id}/reports")
+async def generate_report(
+    image_id: str,
+    user=Depends(get_current_user),
+):
+    """يولّد PDF ويرجع رابط تحميل صالح 24 ساعة."""
+    try:
+        result = await create_report(image_id, user.id)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"generate_report error | image={image_id} | {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate report")
 
 
 # ============================================================

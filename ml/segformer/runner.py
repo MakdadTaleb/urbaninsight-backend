@@ -183,6 +183,8 @@ def compute_land_use_areas(
     pixel_area_m2 = gsd ** 2
     total_pixels  = mask.size
 
+    
+
     return {
         "built_m2": round((built_percentage / 100) * total_pixels * pixel_area_m2, 2),
         "green_m2": round((green_percentage / 100) * total_pixels * pixel_area_m2, 2),

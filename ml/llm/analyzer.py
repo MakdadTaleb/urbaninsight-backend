@@ -17,7 +17,7 @@ import httpx
 logger = logging.getLogger(__name__)
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL   = "llama-3.3-70b-versatile"
+GROQ_MODEL   = "mixtral-8x7b-32768"
 
 
 @dataclass
@@ -46,6 +46,20 @@ class UrbanAnalysisResult:
     recommendations:     str
     raw_response:        str
 
+URBAN_STANDARDS = """
+معايير دولية للمقارنة (UN-Habitat / WHO):
+- FAR مناطق سكنية منخفضة: 0.3-0.8 | متوسطة: 0.8-2.0 | عالية: 2.0+
+- نسبة المساحات الخضراء المثالية: 30%+ | الحد الأدنى WHO: 9م²/شخص
+- نسبة البناء القصوى للمناطق السكنية: 60-70%
+- متوسط الارتفاع السكني المنخفض: أقل من 10م | متوسط: 10-25م | عالي: 25م+
+- كثافة سكانية معقولة: 100-300 شخص/هكتار
+"""
+
+EXPERT_ROLE = """
+أنت د. [اسم]، خبير تخطيط عمراني بخبرة 20 عاماً، 
+استشاري لدى UN-Habitat وعدة بلديات عربية.
+تكتب تقريراً رسمياً سيُقدَّم لمجلس بلدي لاتخاذ قرارات تخطيطية.
+"""
 
 def build_prompt(data: UrbanAnalysisInput) -> str:
     func_dist = (
@@ -57,44 +71,32 @@ def build_prompt(data: UrbanAnalysisInput) -> str:
         else "توزيع الوظائف: غير متوفر بعد"
     )
 
-    return f"""أنت خبير تخطيط عمراني تكتب تقريراً رسمياً باللغة العربية الفصحى.
+    return f"""{EXPERT_ROLE}
 
-أسلوب الكتابة المطلوب:
-- جمل قصيرة ومباشرة (لا تتجاوز سطرين)
-- ابدأ بالحكم أولاً ثم الدليل (لا العكس)
-- لا تكرر الأرقام التي ذُكرت في قسم آخر
-- اكتب كخبير يخاطب صانع قرار، وليس كطالب يشرح نتائج
-- لا تستخدم عبارات مثل "تظهر النتائج" أو "تُشير البيانات"
+{URBAN_STANDARDS}
 
 بيانات المنطقة المحللة:
+- إجمالي المباني: {data.total_buildings}
+- متوسط الارتفاع: {data.avg_height_m}م ({"منخفض" if data.avg_height_m < 10 else "متوسط" if data.avg_height_m < 25 else "عالٍ"})
+- متوسط الطوابق: {data.avg_floors}
+- نسبة البناء: {data.built_percentage}% ({"مرتفعة" if data.built_percentage > 70 else "معقولة" if data.built_percentage > 50 else "منخفضة"})
+- المساحات الخضراء: {data.green_percentage}% ({"حرجة — أقل من الحد الأدنى" if data.green_percentage < 15 else "مقبولة" if data.green_percentage < 30 else "جيدة"})
+- FAR: {data.far} ({"منخفض" if data.far < 0.5 else "مقبول" if data.far < 1.5 else "مرتفع"})
+- - السكان المقدّرون: {data.population_estimate} شخص إجمالي في المنطقة (وليس كثافة/هكتار)
 
-المباني:
-  - إجمالي المباني: {data.total_buildings}
-  - متوسط مساحة البصمة: {data.avg_footprint_m2 or 'غير محسوب'} م²
-  - متوسط الارتفاع: {data.avg_height_m or 'غير محسوب'} م
-  - متوسط الطوابق: {data.avg_floors or 'غير محسوب'}
-
-استخدامات الأرض:
-  - نسبة المباني: {data.built_percentage or 0}% ({data.built_m2 or 0} م²)
-  - نسبة المساحات الخضراء: {data.green_percentage or 0}% ({data.green_m2 or 0} م²)
-  - نسبة المساحات المفتوحة: {data.open_percentage or 0}%
-
-مؤشرات الكثافة:
-  - نسبة مساحة الطوابق (FAR): {data.far or 'غير محسوب'}
-  - إجمالي مساحة الطوابق: {data.total_floor_area_m2 or 0} م²
-  - التقدير السكاني: {data.population_estimate or 0} شخص
-
-{func_dist}
-
-أعد الرد بصيغة JSON فقط بدون أي نص خارجه:
+قواعد الكتابة:
+- قارن كل رقم بالمعايير الدولية المذكورة
+- حدد بوضوح: هل الوضع جيد / مقبول / مثير للقلق / حرج
+- التوصيات يجب أن تكون محددة وقابلة للتنفيذ (لا "زيادة الخضرة" بل "إضافة حديقة عامة بحد أدنى 2000م² لكل 500 مبنى")
+- اكتب بأسلوب تقرير رسمي لا مقال أكاديمي
 
 أعد الرد بـ JSON فقط:
 {{
-  "executive_summary": "فقرة افتتاحية من 3 جمل قصيرة تصف طابع المنطقة وأبرز خصائصها",
-  "density_analysis": "تحليل الكثافة: هل FAR مرتفع أم مقبول؟ ماذا يعني تقدير السكان للبنية التحتية؟",
-  "land_use_analysis": "تحليل التوازن بين المباني والخضرة والمساحات المفتوحة ومقارنتها بالمعايير الدولية (WHO: 9م² خضراء/شخص)",
-  "risks_observations": "أبرز 3 مخاطر عمرانية ملموسة مرتبة بالأهمية",
-  "recommendations": "3 توصيات عملية قابلة للتنفيذ مرقّمة ومختصرة"
+  "executive_summary": "3 جمل: طابع المنطقة + أبرز ميزة + أبرز تحدي",
+  "density_analysis": "تحليل FAR والكثافة السكانية مقارنةً بالمعايير + حكم واضح",
+  "land_use_analysis": "تحليل نسب الاستخدام مقارنةً بمعيار WHO + تأثير على السكان",
+  "risks_observations": "اكتب 3 مخاطر كنص مستمر بدون JSON أو قوائم — جملة واحدة لكل خطر مفصولة بنقطة.",
+  "recommendations":    "اكتب 3 توصيات كنص مستمر بدون JSON أو قوائم — جملة واحدة لكل توصية مفصولة بنقطة.",
 }}"""
 
 
@@ -114,7 +116,6 @@ async def call_groq_api(prompt: str) -> str:
                 "model":    GROQ_MODEL,
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature":     0.3,
-                "max_tokens":      2048,
                 "response_format": {"type": "json_object"},
             },
         )
