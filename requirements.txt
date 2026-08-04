@@ -4,10 +4,12 @@ alembic
 email-validator>=2.1.0
 
 # Export
-ezdxf
+ezdxf>=1.3.0
+pyproj>=3.6.1
 
 # PDF Reports
 reportlab
+playwright
 
 # Utils
 pydantic-settings
@@ -33,7 +35,6 @@ segmentation-models-pytorch>=0.3.3
 
 # ── Geo / Raster ──────────────────────────────────────────
 rasterio>=1.3.10
-pyproj>=3.6.1
 affine>=2.4.0
 pysolar>=0.11
 

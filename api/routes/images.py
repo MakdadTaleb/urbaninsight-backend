@@ -1,9 +1,10 @@
 import json
 import asyncio
 import logging
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException,APIRouter, Depends, status
+from fastapi import APIRouter, Response, UploadFile, File, Depends, HTTPException,APIRouter, Depends, status
 from fastapi.responses import StreamingResponse
 from api.auth import get_current_user
+from api.services.dxf.dxf_service import create_dxf_export
 from api.services.image_upload_service import handle_image_upload, handle_metadata_file
 from api.services.report_service import create_report
 from api.services.report_service import create_report
@@ -199,19 +200,27 @@ async def generate_report(
 # GET /api/images/{id}/export/dxf
 # ============================================================
 
-# @router.get("/{image_id}/export/dxf")
-# async def export_dxf(image_id: str, user=Depends(get_current_user)):
-   
-#     image = await get_image_by_id(image_id, user.id)
-#     if not image:
-#         raise HTTPException(status_code=404, detail="Image not found")
-#     if image["status"] != "completed":
-#         raise HTTPException(status_code=400, detail="Analysis must be completed first.")
 
-#     dxf_stream = await generate_dxf(image_id)
-#     return StreamingResponse(
-#         dxf_stream,
-#         media_type="application/dxf",
-#         headers={"Content-Disposition": f"attachment; filename=urbaninsight_{image_id}.dxf"}
-#     )
+@router.get("/{image_id}/export/dxf")
+async def export_dxf(
+    image_id: str,
+    user=Depends(get_current_user),
+):
+    try:
+        dxf_bytes = await create_dxf_export(image_id, user.id)
+        filename  = f"UrbanInsight_{image_id[:8].upper()}.dxf"
+
+        return Response(
+            content    = dxf_bytes,
+            media_type = "application/dxf",
+            headers    = {
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Length":      str(len(dxf_bytes)),
+            }
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"export_dxf error | image={image_id} | {e}")
+        raise HTTPException(status_code=500, detail="Failed to generate DXF")
 
