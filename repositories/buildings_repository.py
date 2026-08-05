@@ -153,3 +153,67 @@ async def update_building_function(
     except Exception as e:
         logger.error(f"update_building_function error: {e}")
         raise
+
+
+async def insert_buildings_batch(image_id: str, buildings: list) -> None:
+    """يحفظ كل المباني في request واحد بدل N requests."""
+    try:
+        rows = [
+            {
+                "id":                   b["building_id"],
+                "image_id":             image_id,
+                "bbox_x":               b["bbox_x"],
+                "bbox_y":               b["bbox_y"],
+                "bbox_width":           b["bbox_width"],
+                "bbox_height":          b["bbox_height"],
+                "footprint_area":       b["footprint_area_m2"],
+                "centroid_lat":         b["centroid_lat"],
+                "centroid_lng":         b["centroid_lng"],
+                "shape_ratio":          b["shape_ratio"],
+                "detection_confidence": b["detection_confidence"],
+                "mask_path":            b.get("mask_path"),
+            }
+            for b in buildings
+        ]
+        supabase.table("buildings").insert(rows).execute()
+        logger.info(f"insert_buildings_batch: {len(rows)} buildings saved")
+    except Exception as e:
+        logger.error(f"insert_buildings_batch error: {e}")
+        raise
+
+
+async def insert_building_heights_batch(height_results: list) -> None:
+    """يحفظ كل الارتفاعات في request واحد."""
+    try:
+        rows = [
+            {
+                "building_id":     r["building_id"],
+                "shadow_length":   r["shadow_length"],
+                "height":          r["height"],
+                "floors":          r["floors"],
+                "confidence_level": r["confidence_level"],
+                "status":          r["status"],
+            }
+            for r in height_results
+            if r["height"] is not None
+        ]
+        if rows:
+            supabase.table("building_heights").insert(rows).execute()
+            logger.info(f"insert_building_heights_batch: {len(rows)} heights saved")
+    except Exception as e:
+        logger.error(f"insert_building_heights_batch error: {e}")
+        raise
+
+
+async def insert_building_functions_batch(functions: list) -> None:
+    """يحفظ كل الوظائف في request واحد."""
+    try:
+        if functions:
+            supabase.table("building_functions").upsert(
+                functions,
+                on_conflict="building_id"
+            ).execute()
+            logger.info(f"insert_building_functions_batch: {len(functions)} functions saved")
+    except Exception as e:
+        logger.error(f"insert_building_functions_batch error: {e}")
+        raise

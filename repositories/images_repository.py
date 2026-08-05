@@ -19,7 +19,7 @@ async def create_image(
     sun_elevation:    Optional[float] = None,
     original_width:   int = 0,
     original_height:  int = 0,
-
+    location_name:    Optional[str] = None,
 ) -> dict:
     try:
         response = supabase.table("images").insert({
@@ -37,7 +37,8 @@ async def create_image(
             "status":                 "processing",
             "progress":               0,
             "skip_height_estimation": False,
-            "transform":              transform
+            "transform":              transform,
+            "location_name":          location_name,
         }).execute()
 
         if not response.data:

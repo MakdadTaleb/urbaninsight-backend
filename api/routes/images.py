@@ -1,7 +1,8 @@
 import json
 import asyncio
 import logging
-from fastapi import APIRouter, Response, UploadFile, File, Depends, HTTPException,APIRouter, Depends, status
+from typing import Optional
+from fastapi import APIRouter, Form, Response, UploadFile, File, Depends, HTTPException,APIRouter, Depends, status
 from fastapi.responses import StreamingResponse
 from api.auth import get_current_user
 from api.services.dxf.dxf_service import create_dxf_export
@@ -12,7 +13,7 @@ from utils.storage import get_signed_url
 from utils.supabase_client import supabase
 from api.schemas.image import (
     ImageListItem, ImageUploadResponse, 
-    ImageListResponse, MetadataManualRequest, MetadataSkipRequest
+    ImageListResponse, MetadataManualRequest, MetadataSkipRequest, UpdateLocationName
 )
 from repositories.images_repository import (
      get_user_images, get_image_by_id
@@ -34,12 +35,17 @@ router = APIRouter(prefix="/images", tags=["images"])
 
 @router.post("", response_model=ImageUploadResponse)
 async def upload_image(
-    file: UploadFile = File(...),
-    user=Depends(get_current_user)
+    file:          UploadFile      = File(...),
+    location_name: Optional[str]   = Form(None),
+    user=Depends(get_current_user),
 ):
     contents = await file.read()
-    return await handle_image_upload(contents, file.filename, user.id)
-
+    return await handle_image_upload(
+        contents      = contents,
+        filename      = file.filename,
+        user_id       = user.id,
+        location_name = location_name,
+    )
 
 # Option A — XML أو JSON
 @router.post("/{image_id}/metadata/file", response_model=ImageUploadResponse)
@@ -224,3 +230,20 @@ async def export_dxf(
         logger.error(f"export_dxf error | image={image_id} | {e}")
         raise HTTPException(status_code=500, detail="Failed to generate DXF")
 
+
+@router.patch("/{image_id}/name")
+async def update_location_name(
+    image_id: str,
+    body:     UpdateLocationName,
+    user=Depends(get_current_user),
+):
+    # تحقق من ownership
+    img = supabase.table("images").select("user_id").eq("id", image_id).single().execute()
+    if not img.data or img.data["user_id"] != user.id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    supabase.table("images").update({
+        "location_name": body.name
+    }).eq("id", image_id).execute()
+
+    return {"image_id": image_id, "location_name": body.name}

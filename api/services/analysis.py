@@ -13,7 +13,7 @@ from repositories.lands_repository import save_land_use_results
 from utils.supabase_client import supabase
 from utils.storage import upload_geojson, download_file
 from utils.geo import load_image_array
-from repositories.buildings_repository import insert_building_from_accumulator
+from repositories.buildings_repository import insert_building_from_accumulator, insert_building_functions_batch, insert_building_heights_batch, insert_buildings_batch
 from repositories.images_repository import get_image_by_id_internal, update_image_status, update_image_status
 from ml.segformer.runner import run_land_use, mask_to_geojson, compute_land_use_areas
 from ml.unet.runner import run_shadow_detection
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 async def run_building_detection(
     image_id:    str,
-    image_raw:   np.ndarray,     # ← كانت image_raw: np.ndarray
+    image_raw:   np.ndarray,     
     meta:        dict,
 ) -> list:
     buildings = run_yolo(image_raw, meta) 
@@ -64,7 +64,8 @@ async def run_building_detection(
     # حفظ كل مبنى بالـ DB
     for building in buildings:
         building["mask_path"] = buildings_geojson_path
-        await insert_building_from_accumulator(image_id, building)
+
+    await insert_buildings_batch(image_id, buildings)
 
     await update_image_status(image_id, "processing", progress=45)
 
@@ -148,6 +149,7 @@ async def run_shadow_and_height(
 
     # ── 3. تحديث Accumulator + حفظ بـ DB ─────────────────────
     height_map = {r.building_id: r for r in height_results}
+    heights_to_save = []
 
     for building in buildings:
         bid    = building["building_id"]
@@ -168,17 +170,20 @@ async def run_shadow_and_height(
         building["shadow_length_m"]   = result.shadow_length_m
         building["floors"]            = result.floors
         building["height_confidence"] = result.height_confidence
-        building["shadow_candidates"] = result.shadow_candidates  # ← أضف
-        # حفظ بـ DB — فقط لو فيه نتيجة (found أو implausible)
+        building["shadow_candidates"] = result.shadow_candidates  
+
         if result.height_m is not None:
-            await update_building_height(
-                building_id       = bid,
-                shadow_length     = result.shadow_length_m,
-                height            = result.height_m,
-                floors            = result.floors,
-                confidence_level  = result.height_confidence,
-                status            = result.shadow_status,
-            )
+            heights_to_save.append({
+                "building_id":     bid,
+                "shadow_length":   result.shadow_length_m,
+                "height":          result.height_m,
+                "floors":          result.floors,
+                "confidence_level": result.height_confidence,
+                "status":          result.shadow_status,
+            })
+
+        # ── batch insert ──
+    await insert_building_heights_batch(heights_to_save)
 
     found      = sum(1 for b in buildings if b.get("shadow_status") == "found")
     not_found  = sum(1 for b in buildings if b.get("shadow_status") == "not_found")
@@ -228,15 +233,19 @@ async def run_function_classification(
 
     buildings = match_buildings_to_osm(buildings, geojson["features"])
 
-    for b in buildings:
-        await update_building_function(
-            building_id            = b["building_id"],
-            function                = b["function"] or "unknown",
-            classification_reason   = b["classification_reason"],
-            classification_source   = b["classification_source"],
-            source_osm_id            = b["source_osm_id"],
-            match_distance_m         = b["match_distance_m"],
-        )
+    rows = [
+    {
+        "building_id":           b["building_id"],
+        "function":              b["function"] or "unknown",
+        "classification_reason": b["classification_reason"],
+        "classification_source": b["classification_source"],
+        "source_osm_id":         b["source_osm_id"],
+        "match_distance_m":      b["match_distance_m"],
+        "status":                "auto",
+    }
+    for b in buildings
+    ]
+    await insert_building_functions_batch(rows)
 
     matched = sum(1 for b in buildings if b["function"] is not None)
     logger.info(f"FR-6 complete: {matched}/{len(buildings)} buildings matched to OSM")
@@ -347,25 +356,33 @@ def _percentile_normalize(img: np.ndarray) -> np.ndarray:
     return out.astype(np.uint8)
 
 async def _save_hitl_issues(image_id: str, issues: list) -> None:
+
+    if not issues:
+        return
+
+    rows = []
     for issue in issues:
         # بيانات إضافية حسب النوع
         resolution_value = {}
 
         if issue["type"] == "ambiguous_shadow":
             resolution_value["candidates"] = issue.get("candidates", [])
-
         elif issue["type"] == "implausible_height":
             resolution_value["current_height"] = issue.get("current_height")
 
-        supabase.table("hitl_issues").insert({
-            "image_id":        image_id,
-            "building_id":     issue.get("building_id"),
-            "fr":              issue["fr"],
-            "type":            issue["type"],
-            "status":          "pending",
+        rows.append({
+            "image_id":         image_id,
+            "building_id":      issue.get("building_id"),
+            "fr":               issue["fr"],
+            "type":             issue["type"],
+            "status":           "pending",
             "resolution_value": resolution_value or None,
-        }).execute()
+        })
 
+        # ── batch insert ──
+    supabase.table("hitl_issues").insert(rows).execute()
+
+    logger.info(f"_save_hitl_issues: {len(rows)} issues saved")
 
 
 def collect_hitl_issues(buildings: list) -> list:

@@ -52,6 +52,7 @@ class TextualAnalysis(BaseModel):
 
 class ImageResultsResponse(BaseModel):
     image_id:           str
+    location_name:      Optional[str] = None
     status:             str
     buildings_geojson_url: Optional[str]   # FeatureCollection كل المباني
     buildings:          List[BuildingResult]

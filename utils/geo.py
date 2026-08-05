@@ -1,6 +1,7 @@
 import io
 import logging
 from typing import Optional
+import httpx
 import numpy as np
 from celery import result
 from utils.solar import extract_solar
@@ -134,3 +135,32 @@ def load_image_array(image_bytes: bytes) -> np.ndarray:
             return img.astype(np.uint8)
 
     return img.astype(np.float32)
+
+async def get_location_name(lat: float, lng: float) -> str:
+    """يستخرج اسم المنطقة من الإحداثيات عبر Nominatim."""
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={
+                    "lat":             lat,
+                    "lon":             lng,
+                    "format":          "json",
+                    "zoom":            14,
+                    "accept-language": "ar",
+                },
+                headers={"User-Agent": "UrbanInsight/1.0"},
+                timeout=5.0,
+            )
+        addr = resp.json().get("address", {})
+        return (
+            addr.get("suburb")       or
+            addr.get("city_district") or
+            addr.get("town")         or
+            addr.get("city")         or
+            addr.get("county")       or
+            "منطقة غير محددة"
+        )
+    except Exception as e:
+        logger.warning(f"Reverse geocoding failed: {e}")
+        return "منطقة غير محددة"

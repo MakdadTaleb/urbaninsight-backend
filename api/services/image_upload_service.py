@@ -1,7 +1,8 @@
 import logging
+from typing import Optional
 from fastapi import HTTPException
 from api.services.run_pipeline import process_image
-from utils.geo import validate_geotiff
+from utils.geo import get_location_name, validate_geotiff
 from utils.solar import parse_json_metadata, parse_xml_metadata
 from utils.storage import geotiff_to_rgb_thumbnail, upload_geotiff, delete_file
 from repositories.images_repository import (
@@ -19,7 +20,12 @@ import asyncio
 
 logger = logging.getLogger(__name__)
 
-async def handle_image_upload(contents: bytes,filename: str,user_id: str) -> ImageUploadResponse:
+async def handle_image_upload(
+    contents:      bytes,
+    filename:      str,
+    user_id:       str,
+    location_name: Optional[str] = None,   # ← أضف هذا
+) -> ImageUploadResponse:
 
     image_path = None
     image = None # نقطة الـ rollback
@@ -38,7 +44,7 @@ async def handle_image_upload(contents: bytes,filename: str,user_id: str) -> Ima
 
         # ── المرحلة الثالثة: ثاني كتابة — DB 
         # لو فشلت نحذف الملف من Storage
-        image = await _save_image_record(user_id, image_path, meta)
+        image = await _save_image_record(user_id, image_path, meta, location_name)
         
         thumbnail_path = await upload_thumbnail(thumbnail_bytes, image["id"])
         await update_image_thumbnail(image["id"], thumbnail_path)
@@ -268,7 +274,19 @@ async def _upload_file(contents: bytes, filename: str, user_id: str) -> str:
     return image_path
 
 
-async def _save_image_record(user_id: str, image_path: str, meta: dict) -> dict:
+async def _save_image_record(
+    user_id:       str,
+    image_path:    str,
+    meta:          dict,
+    location_name: Optional[str] = None,
+) -> dict:
+    
+    if not location_name:
+        lat = meta.get("lat")
+        lng = meta.get("lng")
+        if lat and lng:
+            location_name = await get_location_name(lat, lng)
+
     image = await create_image(
         transform=meta["transform"],
         user_id=user_id,
@@ -282,6 +300,7 @@ async def _save_image_record(user_id: str, image_path: str, meta: dict) -> dict:
         sun_elevation=meta.get("sun_elevation"),
         original_width=meta["width"],
         original_height=meta["height"],
+        location_name=location_name,
     )
     return image
 
