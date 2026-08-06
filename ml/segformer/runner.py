@@ -3,18 +3,18 @@ from typing import Optional
 
 import cv2
 import numpy as np
+from scipy import ndimage
 
 from ml.segformer.pipeline import (
     IGNORE_INDEX,
     InferenceConfig,
     ModelManager,
     SegmentationPipeline,
-    SegmentationResult,
 )
 from rasterio.features import shapes
 from rasterio.crs import CRS
 from pyproj import Transformer
-import json
+from utils.polygon_simplifiction import _simplify_polygon_geometry , _get_epsilon
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,8 @@ def mask_to_geojson(
     crs:       str = None,   
 ) -> dict:
 
+    # حساب epsilon الصحيح حسب CRS
+    actual_epsilon = _get_epsilon(crs)
 
     # rasterio.shapes يحتاج int32 — نحوّل مرة واحدة
     mask_int32 = mask.astype(np.int32)
@@ -136,6 +138,8 @@ def mask_to_geojson(
         if value == IGNORE_INDEX:
             continue
 
+        # geom = _simplify_polygon_geometry(geom, epsilon=actual_epsilon)
+
         # تحويل للـ WGS84 لو مش geographic أصلاً
         if transformer:
             coords = geom["coordinates"]
@@ -151,6 +155,17 @@ def mask_to_geojson(
         })
 
     return {"type": "FeatureCollection", "features": features}
+
+def clean_mask(mask: np.ndarray) -> np.ndarray:
+    """يحذف البكسلات المنفردة (noise) بالـ morphological opening."""
+    cleaned = mask.copy()  # ← نبدأ بالأصل
+    for cls in [0, 1, 2]:
+        binary = (mask == cls).astype(np.uint8)
+        cleaned_cls = ndimage.binary_opening(binary, iterations=1)
+        # نحذف فقط البكسلات التي كانت من هذا الـ class وتمت إزالتها
+        noise = (mask == cls) & (~cleaned_cls)
+        cleaned[noise] = 0   # نرجعها لـ 0 (built) — أو نتركها كما هي
+    return cleaned
 
 
 def _transform_coords(coords, transformer):

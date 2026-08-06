@@ -54,7 +54,7 @@ async def create_image(
 async def get_user_images(user_id: str) -> list:
     try:
         response = supabase.table("images").select(
-            "id, thumbnail_path, status, gsd, captured_at, created_at, progress"
+            "id, location_name ,thumbnail_path, status, gsd, captured_at, created_at, progress"
         ).eq("user_id", user_id).order("created_at", desc=True).execute()
         return response.data if response.data else []
     except Exception as e:
@@ -82,12 +82,17 @@ async def get_image_by_id_internal(image_id: str) -> dict:
         logger.error(f"get_image_by_id_internal error: {e}")
         raise
 
-async def update_image_status(image_id: str,status:   str, progress: int = 0) -> dict:
-    
+async def update_image_status(
+    image_id: str,
+    status:   str,
+    progress: int  = 0,
+    stage:    str  = "",
+) -> None:    
     try:
         response = supabase.table("images").update({
             "status":   status,
-            "progress": progress
+            "progress": progress,
+            "stage":    stage,
         }).eq("id", image_id).execute()
 
         if not response.data:

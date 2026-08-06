@@ -338,7 +338,7 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, np.ndarray, dict
         "sun_elevation":          image.get("sun_elevation"),
         "skip_height_estimation": image.get("skip_height_estimation", False),
     }
-    return image_bytes, image_array, meta
+    return image_array, meta
 
 def _percentile_normalize(img: np.ndarray) -> np.ndarray:
     """float32 خام → uint8 مع استثناء nodata."""
