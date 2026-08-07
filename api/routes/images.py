@@ -92,6 +92,7 @@ async def get_images(user=Depends(get_current_user)) -> ImageListResponse:
     for img in images:
         items.append(ImageListItem(
             id         = img["id"],
+            location_name= img["location_name"],
             status     = img["status"],
             image_url  =  (
             get_signed_url(img["thumbnail_path"], expires_in=86400)
@@ -133,6 +134,7 @@ async def stream_status(image_id: str, user=Depends(get_current_user)):
             payload = {
                 "progress": image.get("progress", 0),
                 "status":   image["status"],
+                "stage":    image.get("stage", ""),
             }
             yield f"data: {json.dumps(payload)}\n\n"
 

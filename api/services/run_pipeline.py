@@ -20,19 +20,20 @@ logger = logging.getLogger(__name__)
 async def process_image(image_id: str) -> None:
     """Run the complete image-analysis pipeline for one uploaded GeoTIFF."""
     try:
-        await update_image_status(image_id, "processing", progress=10)
+        await update_image_status(image_id, "processing", progress=5, stage="preparing data")
 
-        # _prepare_pipeline_data returns THREE values:
         # raw GeoTIFF bytes, decoded numpy image, and geospatial metadata.
-        image_bytes, image_array, meta = await _prepare_pipeline_data(image_id)
+        image_array, meta = await _prepare_pipeline_data(image_id)
 
         # FR-2/3 needs the original GeoTIFF bytes, while FR-4 needs the numpy array.
  
-        buildings       = await run_building_detection(image_id, image_array, meta)
+        buildings = await run_building_detection(image_id, image_array, meta)
+
+        await update_image_status(image_id, "processing", progress=15, stage="Building Detection")
 
         land_use_result = await run_land_use_segmentation(image_id, image_array, meta)
 
-        await update_image_status(image_id, "processing", progress=55)
+        await update_image_status(image_id, "processing", progress=45, stage="Land Use Analysis")
 
         # FR-5 — shadow detection and height estimation.
         if meta.get("skip_height_estimation", False):
@@ -48,7 +49,7 @@ async def process_image(image_id: str) -> None:
                 buildings=buildings,
                 meta=meta,
             )
-        await update_image_status(image_id, "processing", progress=70)
+        await update_image_status(image_id, "processing", progress=65, stage="Height Estimation")
 
         # FR-6 — calculate the image bbox from the stored GeoTIFF transform,
         # fetch/classify OSM buildings, match them to YOLO buildings, and save
@@ -59,7 +60,7 @@ async def process_image(image_id: str) -> None:
             image_array=image_array,
             meta=meta,
         )
-        await update_image_status(image_id, "processing", progress=80)
+        await update_image_status(image_id, "processing", progress=80, stage="Function Classification")
 
         # FR-8 — density metrics.
         density_metrics = await run_density_metrics(
@@ -67,7 +68,7 @@ async def process_image(image_id: str) -> None:
             buildings=buildings,
             land_use_result=land_use_result,
         )
-        await update_image_status(image_id, "processing", progress=90)
+        await update_image_status(image_id, "processing", progress=88, stage="Density Metrics")
 
         # FR-9 — textual analysis.
         try:
@@ -77,7 +78,7 @@ async def process_image(image_id: str) -> None:
                 land_use_result=land_use_result,
                 density_metrics=density_metrics,
             )
-            await update_image_status(image_id, "processing", progress=95)
+            await update_image_status(image_id, "processing", progress=95, stage="AI Analysis")
             
         except Exception as e:
             logger.warning(f"FR-9 LLM failed (non-critical): {e}")

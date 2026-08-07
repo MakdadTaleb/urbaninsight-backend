@@ -19,7 +19,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
     # ── 1. تحقق من وجود الصورة والـ ownership ────────────
     image_resp = (
         supabase.table("images")
-        .select("id, status, user_id")
+        .select("id, location_name, status, user_id")
         .eq("id", image_id)
         .single()
         .execute()
@@ -35,7 +35,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
     buildings_raw = (
         supabase.table("buildings")
         .select(
-            "id, centroid_lat, centroid_lng, footprint_area, "
+            "id,centroid_lat, centroid_lng, footprint_area, "
             "shape_ratio, detection_confidence, mask_path, "
             "building_heights(height, floors, status, confidence_level), "
             "building_functions(function, classification_reason, match_distance_m)"
@@ -158,6 +158,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
 
     return {
         "image_id":               image_id,
+        "location_name":          image["location_name"],
         "status":                 image["status"],
         "buildings_geojson_url":  buildings_geojson_url,
         "buildings":              buildings,
