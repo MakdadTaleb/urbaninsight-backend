@@ -17,22 +17,24 @@ from transformers import (
 
 logger = logging.getLogger(__name__)
 
-TRAIN_MEAN = np.array([0.4524, 0.4637, 0.3958], dtype=np.float32)
-TRAIN_STD  = np.array([0.1958, 0.1757, 0.1849], dtype=np.float32)
+TRAIN_MEAN = np.array([0.4524, 0.4668, 0.3996], dtype=np.float32)
+TRAIN_STD  = np.array([0.1943, 0.1742, 0.1839], dtype=np.float32)
 
-NUM_CLASSES  = 3
+NUM_CLASSES = 4
 IGNORE_INDEX = 255
 
 CLASS_NAMES: Dict[int, str] = {
     0: "Built-up",
     1: "Green",
     2: "Open",
+    3: "Road",
 }
 
 CLASS_COLORS_RGB: Dict[int, Tuple[int, int, int]] = {
     0:   (255,   0,   0),
     1:   (  0, 255,   0),
     2:   (  0,   0, 255),
+    3:   (255, 255,   0),
     255: (  0,   0,   0),
 }
 

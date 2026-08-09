@@ -90,6 +90,7 @@ async def run_land_use_segmentation(
         built_percentage = land_use_result["built_percentage"],
         green_percentage = land_use_result["green_percentage"],
         open_percentage  = land_use_result["open_percentage"],
+        road_percentage  = land_use_result["road_percentage"],   # ← جديد
         gsd              = meta["gsd"],
     )
 
@@ -104,16 +105,19 @@ async def run_land_use_segmentation(
         built_percentage = land_use_result["built_percentage"],
         green_percentage = land_use_result["green_percentage"],
         open_percentage  = land_use_result["open_percentage"],
+        road_percentage  = land_use_result["road_percentage"],   # ← جديد
         built_m2         = areas["built_m2"],
         green_m2         = areas["green_m2"],
         open_m2          = areas["open_m2"],
+        road_m2          = areas["road_m2"],                     # ← جديد
         mask_path        = mask_path,
     )
 
     logger.info(
         f"FR-4 done: built={land_use_result['built_percentage']}% ({areas['built_m2']}m²) | "
         f"green={land_use_result['green_percentage']}% ({areas['green_m2']}m²) | "
-        f"open={land_use_result['open_percentage']}% ({areas['open_m2']}m²)"
+        f"open={land_use_result['open_percentage']}% ({areas['open_m2']}m²) | "
+        f"road={land_use_result['road_percentage']}% ({areas['road_m2']}m²)"    # ← جديد
     )
 
     # 5. أرجع كل شيء للـ pipeline (mask يبقى بالـ memory لـ FR-6)

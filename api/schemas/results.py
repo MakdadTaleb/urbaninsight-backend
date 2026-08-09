@@ -26,10 +26,12 @@ class LandUseResult(BaseModel):
     built_percentage:  Optional[float]
     green_percentage:  Optional[float]
     open_percentage:   Optional[float]
+    road_percentage:   Optional[float]   
     built_m2:          Optional[float]
     green_m2:          Optional[float]
     open_m2:           Optional[float]
-    geojson_url:       Optional[str]   # Signed URL للخريطة
+    road_m2:           Optional[float]  
+    geojson_url:       Optional[str]
 
 
 class DensityResult(BaseModel):

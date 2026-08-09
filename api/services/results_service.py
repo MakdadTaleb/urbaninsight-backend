@@ -106,9 +106,11 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             "built_percentage": land_use_raw.get("built_percentage"),
             "green_percentage": land_use_raw.get("green_percentage"),
             "open_percentage":  land_use_raw.get("open_percentage"),
+            "road_percentage":  land_use_raw.get("road_percentage"),  # ← جديد
             "built_m2":         land_use_raw.get("built_m2"),
             "green_m2":         land_use_raw.get("green_m2"),
             "open_m2":          land_use_raw.get("open_m2"),
+            "road_m2":          land_use_raw.get("road_m2"),          # ← جديد
             "geojson_url":      land_use_url,
         }
 

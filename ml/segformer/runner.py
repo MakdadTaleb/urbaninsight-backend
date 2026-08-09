@@ -54,17 +54,16 @@ def run_land_use(image_raw: np.ndarray) -> dict:
         f"run_land_use: built={result.class_stats.get('Built-up')}% "
         f"green={result.class_stats.get('Green')}% "
         f"open={result.class_stats.get('Open')}% "
+        f"road={result.class_stats.get('Road')}% "
         f"({result.inference_time_ms:.0f}ms)"
     )
-
-    mask_png_bytes = _encode_mask_to_png(pipeline, result.mask)
 
     return {
         "land_use_mask":     result.mask,
         "built_percentage":  result.class_stats.get("Built-up", 0.0),
         "green_percentage":  result.class_stats.get("Green",    0.0),
         "open_percentage":   result.class_stats.get("Open",     0.0),
-        "mask_png_bytes":    mask_png_bytes,
+        "road_percentage":   result.class_stats.get("Road",     0.0),
         "image_shape":       result.image_shape,
         "inference_time_ms": result.inference_time_ms,
     }
@@ -138,7 +137,6 @@ def mask_to_geojson(
         if value == IGNORE_INDEX:
             continue
 
-        # geom = _simplify_polygon_geometry(geom, epsilon=actual_epsilon)
 
         # تحويل للـ WGS84 لو مش geographic أصلاً
         if transformer:
@@ -150,23 +148,11 @@ def mask_to_geojson(
             "geometry": geom,
             "properties": {
                 "class_id":   value,
-                "class_name": {0: "built", 1: "green", 2: "open"}.get(value, "unknown"),
+                "class_name": {0: "built", 1: "green", 2: "open", 3: "road"}.get(value, "unknown"),
             }
         })
 
     return {"type": "FeatureCollection", "features": features}
-
-def clean_mask(mask: np.ndarray) -> np.ndarray:
-    """يحذف البكسلات المنفردة (noise) بالـ morphological opening."""
-    cleaned = mask.copy()  # ← نبدأ بالأصل
-    for cls in [0, 1, 2]:
-        binary = (mask == cls).astype(np.uint8)
-        cleaned_cls = ndimage.binary_opening(binary, iterations=1)
-        # نحذف فقط البكسلات التي كانت من هذا الـ class وتمت إزالتها
-        noise = (mask == cls) & (~cleaned_cls)
-        cleaned[noise] = 0   # نرجعها لـ 0 (built) — أو نتركها كما هي
-    return cleaned
-
 
 def _transform_coords(coords, transformer):
     """يحوّل إحداثيات GeoJSON بشكل recursive (يدعم Polygon + MultiPolygon).
