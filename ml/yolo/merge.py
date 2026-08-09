@@ -30,22 +30,26 @@ def merge_detections(
     """
     يطابق merge_overlapping_masks الموجودة في الـ Notebook.
 
-    يتم الدمج عندما:
-    1. مساحة التقاطع / مساحة الـ polygon الأصغر أكبر من 0.15
-    2. أو عندما يتلامس الـ polygonان بعد buffer مقداره 3 pixels
+    كل مجموعة detections تخص نفس المبنى تتحول إلى Building واحد فقط.
 
-    أبقينا أسماء arguments نفسها حتى لا يتغير الاستدعاء في runner.py.
+    إذا نتيجة الدمج كانت MultiPolygon:
+    - لا ننشئ أكثر من Building
+    - لا نحذف أي جزء
+    - نحفظ جميع الأجزاء داخل mask_parts_px
+
+    الدمج يحصل عندما:
+    1. intersection / smaller_area > 0.15
+    2. أو عند التقارب/التلامس حسب buffer=3
     """
 
-    # موجود للحفاظ على نفس واجهة الدالة
-    # Shapely لا يحتاج حجم الصورة
+    # فقط للحفاظ على نفس interface القديم
     del img_shape
 
     valid_items = []
 
-    # ─────────────────────────────────────────────────────
-    # تحويل detections إلى Shapely polygons
-    # ─────────────────────────────────────────────────────
+    # ==========================================================
+    # 1. تحويل detections إلى Shapely polygons
+    # ==========================================================
     for detection in detections:
 
         try:
@@ -54,11 +58,16 @@ def merge_detections(
                 dtype=np.float64,
             )
 
-            if pts.ndim != 2 or pts.shape[0] < 3:
+            if (
+                pts.ndim != 2
+                or pts.shape[1] != 2
+                or pts.shape[0] < 3
+            ):
                 continue
 
             polygon = Polygon(pts)
 
+            # إصلاح polygon غير صالح إن أمكن
             if not polygon.is_valid:
                 polygon = polygon.buffer(0)
 
@@ -90,18 +99,21 @@ def merge_detections(
         for item in valid_items
     ]
 
-    # نفس touch_buffer=3 في الـ Notebook
+    # ==========================================================
+    # 2. نفس touch_buffer الموجود في Notebook
+    # ==========================================================
     buffered_polygons = [
         polygon.buffer(touch_dilate_px)
         for polygon in polygons
     ]
 
-    # ─────────────────────────────────────────────────────
-    # Union-Find
-    # ─────────────────────────────────────────────────────
+    # ==========================================================
+    # 3. Union-Find
+    # ==========================================================
     parent = list(range(n))
 
     def find(index: int) -> int:
+
         while parent[index] != index:
             parent[index] = parent[parent[index]]
             index = parent[index]
@@ -109,22 +121,25 @@ def merge_detections(
         return index
 
     def union(index_a: int, index_b: int) -> None:
+
         root_a = find(index_a)
         root_b = find(index_b)
 
         if root_a != root_b:
             parent[root_b] = root_a
 
-    # ─────────────────────────────────────────────────────
-    # تحديد الـ polygons التي يجب دمجها
-    # ─────────────────────────────────────────────────────
+    # ==========================================================
+    # 4. تحديد detections التي تخص نفس المبنى
+    # ==========================================================
     for i in range(n):
 
         for j in range(i + 1, n):
 
             should_merge = False
 
-            # تداخل فعلي
+            # ----------------------------------------------
+            # حالة وجود overlap فعلي
+            # ----------------------------------------------
             if polygons[i].intersects(polygons[j]):
 
                 intersection_area = (
@@ -146,7 +161,9 @@ def merge_detections(
                 ):
                     should_merge = True
 
-            # تلامس أو قرب بمقدار 3 pixels
+            # ----------------------------------------------
+            # حالة التلامس / القرب
+            # ----------------------------------------------
             if (
                 not should_merge
                 and buffered_polygons[i].intersects(
@@ -158,18 +175,22 @@ def merge_detections(
             if should_merge:
                 union(i, j)
 
-    # ─────────────────────────────────────────────────────
-    # تجميع الـ polygons
-    # ─────────────────────────────────────────────────────
+    # ==========================================================
+    # 5. تجميع detections التابعة لنفس المبنى
+    # ==========================================================
     groups = defaultdict(list)
 
     for index in range(n):
         groups[find(index)].append(index)
 
     merged_detections = []
-    multipart_groups = 0
-    discarded_parts = 0
 
+    multipart_groups = 0
+    extra_parts_preserved = 0
+
+    # ==========================================================
+    # 6. كل Group = Building واحد
+    # ==========================================================
     for group_indices in groups.values():
 
         group_polygons = [
@@ -177,13 +198,22 @@ def merge_detections(
             for index in group_indices
         ]
 
+        # ----------------------------------------------
+        # Union حقيقي لكل detections التابعة للمبنى
+        # ----------------------------------------------
         if len(group_polygons) == 1:
+
             merged_geometry = group_polygons[0]
+
         else:
+
             merged_geometry = unary_union(
                 group_polygons
             )
 
+        # ----------------------------------------------
+        # أعلى confidence للمبنى
+        # ----------------------------------------------
         best_confidence = max(
             float(
                 valid_items[index]
@@ -193,6 +223,10 @@ def merge_detections(
             for index in group_indices
         )
 
+        # ----------------------------------------------
+        # استخراج كل أجزاء Geometry
+        # Polygon أو MultiPolygon
+        # ----------------------------------------------
         polygon_parts = _get_polygon_parts(
             merged_geometry
         )
@@ -200,38 +234,81 @@ def merge_detections(
         if not polygon_parts:
             continue
 
-        # مهم جداً للتطابق مع الـ Notebook:
-        # الـ Notebook يعدّ كل Union-Find group كمبنى واحد حتى لو
-        # أعاد unary_union كائن MultiPolygon. الكود السابق كان يفك
-        # الـ MultiPolygon إلى عدة مبانٍ، لذلك ظهر 26 بدل 24.
-        # بما أن باقي النظام يتوقع GeoJSON Polygon وليس MultiPolygon،
-        # نحتفظ بأكبر shell من المجموعة ونرجع detection واحد فقط.
-        polygon = max(polygon_parts, key=lambda item: item.area)
+        # ==================================================
+        # نحفظ جميع أجزاء نفس المبنى
+        # ولا نحذف أي جزء
+        # ==================================================
+        parts_px = []
 
-        if len(polygon_parts) > 1:
-            multipart_groups += 1
-            discarded_parts += len(polygon_parts) - 1
+        for polygon in polygon_parts:
 
-        pts = np.asarray(
-            polygon.exterior.coords,
-            dtype=np.int32,
-        )
+            pts = np.asarray(
+                polygon.exterior.coords,
+                dtype=np.int32,
+            )
 
-        if pts.ndim != 2 or pts.shape[0] < 4:
+            if (
+                pts.ndim != 2
+                or pts.shape[1] != 2
+                or pts.shape[0] < 4
+            ):
+                continue
+
+            parts_px.append(pts)
+
+        if not parts_px:
             continue
 
-        contour = pts.reshape(-1, 1, 2)
+        # ----------------------------------------------
+        # فقط للمراقبة بالـ logs
+        # ----------------------------------------------
+        if len(parts_px) > 1:
+
+            multipart_groups += 1
+
+            extra_parts_preserved += (
+                len(parts_px) - 1
+            )
+
+        # ==================================================
+        # Bounding Box واحد لكامل المبنى
+        # ==================================================
+        all_points = np.vstack(
+            parts_px
+        ).astype(np.int32)
 
         x, y, width, height = cv2.boundingRect(
-            contour
+            all_points.reshape(-1, 1, 2)
         )
 
+        # ==================================================
+        # largest_part فقط للتوافق مع الكود القديم
+        #
+        # مهم:
+        # لا يمثل كامل المبنى إذا كان MultiPolygon.
+        # representation الكامل موجود في mask_parts_px.
+        # ==================================================
+        largest_part = max(
+            parts_px,
+            key=lambda pts: abs(
+                cv2.contourArea(
+                    pts.reshape(-1, 1, 2)
+                )
+            ),
+        )
+
+        # ==================================================
+        # Detection واحد فقط لكل Building
+        # ==================================================
         merged_detections.append(
             {
-                "mask_px": pts,
+                # للتوافق مع الأكواد القديمة
+                "mask_px": largest_part,
 
-                # runner.py يتوقع:
-                # x, y, width, height
+                # الماسك الكامل الحقيقي للمبنى
+                "mask_parts_px": parts_px,
+
+                # bbox واحد للمبنى كاملًا
                 "bbox": [
                     int(x),
                     int(y),
@@ -244,20 +321,29 @@ def merge_detections(
                     3,
                 ),
 
+                # كم detection خام دخل بهذا المبنى
                 "n_merged": len(
                     group_indices
+                ),
+
+                # للمراقبة/debugging
+                "n_parts": len(
+                    parts_px
                 ),
             }
         )
 
+    # ==========================================================
+    # 7. Log
+    # ==========================================================
     logger.info(
         "merge_detections: %d detections -> %d groups/buildings "
-        "(multipart_groups=%d, discarded_parts=%d, "
+        "(multipart_groups=%d, extra_parts_preserved=%d, "
         "threshold=%.2f, touch_buffer=%d)",
         len(detections),
         len(merged_detections),
         multipart_groups,
-        discarded_parts,
+        extra_parts_preserved,
         iou_threshold,
         touch_dilate_px,
     )
@@ -265,22 +351,53 @@ def merge_detections(
     return merged_detections
 
 
-def _get_polygon_parts(geometry) -> list:
+def _get_polygon_parts(
+    geometry,
+) -> list:
+    """
+    يحوّل Shapely geometry إلى list من Polygons.
 
-    if geometry is None or geometry.is_empty:
+    Polygon:
+        [polygon]
+
+    MultiPolygon:
+        [polygon1, polygon2, ...]
+
+    GeometryCollection:
+        نأخذ فقط الـ Polygon objects.
+    """
+
+    if (
+        geometry is None
+        or geometry.is_empty
+    ):
         return []
 
-    if isinstance(geometry, Polygon):
+    if isinstance(
+        geometry,
+        Polygon,
+    ):
         return [geometry]
 
-    if isinstance(geometry, MultiPolygon):
-        return list(geometry.geoms)
+    if isinstance(
+        geometry,
+        MultiPolygon,
+    ):
+        return list(
+            geometry.geoms
+        )
 
-    if isinstance(geometry, GeometryCollection):
+    if isinstance(
+        geometry,
+        GeometryCollection,
+    ):
         return [
             item
             for item in geometry.geoms
-            if isinstance(item, Polygon)
+            if isinstance(
+                item,
+                Polygon,
+            )
         ]
 
     return []
