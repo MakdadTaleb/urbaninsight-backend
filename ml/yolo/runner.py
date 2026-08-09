@@ -11,7 +11,7 @@ from ml.yolo.polygon_regularizer import regularize_building_polygon
 logger = logging.getLogger(__name__)
 
 CONF_THRESHOLD    = 0.25
-HITL_THRESHOLD    = 0.60
+HITL_THRESHOLD    = 0.40
 WEIGHTS_PATH      = "models/yolo-seg8-building-detection-FR3&4.pt"
 MERGE_THRESHOLD = 0.15
 
