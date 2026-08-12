@@ -55,3 +55,13 @@ class MetadataSkipRequest(BaseModel):
 
 class UpdateLocationName(BaseModel):
     name: str
+
+
+
+class BulkDeleteRequest(BaseModel):
+    image_ids: List[str]
+
+class BulkDeleteResponse(BaseModel):
+    deleted:  List[str]   # نجح حذفها
+    failed:   List[str]   # فشل أو processing
+    errors:   List[str]   # سبب الفشل

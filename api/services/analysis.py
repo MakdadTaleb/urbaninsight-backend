@@ -4,7 +4,8 @@ import json
 import logging
 from typing import Optional
 from affine import Affine
-from api.services.calculator import DensityMetrics, compute_density_metrics
+from api.services.calculator import DensityMetrics, compute_building_population, compute_density_metrics
+from api.services.compute_population import _enrich_buildings_with_population, _save_population_heatmap_geojson
 from ml.llm.analyzer import UrbanAnalysisResult
 from ml.yolo.runner import run_yolo
 from repositories.analysis_metrics_repository import save_analysis_metrics
@@ -255,33 +256,46 @@ async def run_function_classification(
     logger.info(f"FR-6 complete: {matched}/{len(buildings)} buildings matched to OSM")
     return buildings
 
+
+
+
 async def run_density_metrics(
-    image_id:     str,
-    buildings:    list,
+    image_id:        str,
+    buildings:       list,
     land_use_result: Optional[dict] = None,
 ) -> DensityMetrics:
     """
     FR-8 orchestrator — يحسب ويحفظ مؤشرات الكثافة.
-    يُستدعى بعد FR-5 (لأنه يحتاج floors).
+    يُستدعى بعد FR-5 (floors) وبعد FR-6 (function).
     """
- 
-    # built_area_m2 من نتيجة FR-4 لو متوفرة
+
+    # 1. إثراء الـ accumulator بكثافة سكانية لكل مبنى
+    buildings = _enrich_buildings_with_population(buildings)
+
+    # 2. حساب مؤشرات المنطقة الكلية
     built_area_m2 = land_use_result.get("built_m2") if land_use_result else None
- 
     metrics = compute_density_metrics(
         buildings     = buildings,
         built_area_m2 = built_area_m2,
     )
- 
+
+    # 3. حفظ المؤشرات في DB
     await save_analysis_metrics(image_id, metrics)
- 
+
+    # 4. توليد وحفظ heatmap GeoJSON في Storage
+    try:
+        await _save_population_heatmap_geojson(image_id, buildings)
+    except Exception as e:
+        logger.warning(f"population heatmap GeoJSON failed (non-critical): {e}")
+
     logger.info(
         f"FR-8 done: FAR={metrics.far} | "
         f"population≈{metrics.population_estimate} | "
         f"total_floor_area={metrics.total_floor_area_m2}m²"
     )
- 
+
     return metrics
+
 
 
 async def run_llm_analysis(

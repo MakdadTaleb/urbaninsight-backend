@@ -11,6 +11,7 @@ class BuildingResult(BaseModel):
     footprint_area_m2:       Optional[float]
     shape_ratio:             Optional[float]
     detection_confidence:    Optional[float]
+    population_estimate:     Optional[float]
     # FR-5
     height_m:                Optional[float]
     floors:                  Optional[int]

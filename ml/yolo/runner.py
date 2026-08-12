@@ -534,7 +534,8 @@ def _build_accumulator(
             "detection_confidence":
                 conf,
 
-
+            "population_estimate": 
+                None,
             # ----------------------------------------------------
             # HITL
             # ----------------------------------------------------

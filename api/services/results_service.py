@@ -35,7 +35,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
     buildings_raw = (
         supabase.table("buildings")
         .select(
-            "id,centroid_lat, centroid_lng, footprint_area, "
+            "id,centroid_lat, centroid_lng, footprint_area, population_estimate, "
             "shape_ratio, detection_confidence, mask_path, "
             "building_heights(height, floors, status, confidence_level), "
             "building_functions(function, classification_reason, match_distance_m)"
@@ -68,6 +68,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             "footprint_area_m2":     b.get("footprint_area"),
             "shape_ratio":           b.get("shape_ratio"),
             "detection_confidence":  b.get("detection_confidence"),
+            "population_estimate":  b.get("population_estimate", 0),
             # FR-5
             "height_m":              height_data.get("height"),
             "floors":                height_data.get("floors"),
@@ -77,6 +78,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             "function":              func_data.get("function"),
             "classification_reason": func_data.get("classification_reason"),
             "match_distance_m":      func_data.get("match_distance_m"),
+
         })
 
     # ── 4. Signed URL للـ GeoJSON ─────────────────────────
@@ -138,6 +140,14 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             "far":                   metrics_raw.get("FAR"),
             "population_estimate":   metrics_raw.get("population_estimate"),
             "function_distribution": metrics_raw.get("function_distribution"),
+            "population_heatmap_url":(
+                get_signed_url(
+                    metrics_raw["population_heatmap_path"],
+                    expires_in=SIGNED_URL_TTL,
+                )
+                if metrics_raw.get("population_heatmap_path")
+                else None
+    ),
         }
 
         raw_text = metrics_raw.get("textual_analysis")

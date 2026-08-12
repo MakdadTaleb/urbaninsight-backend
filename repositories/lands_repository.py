@@ -9,9 +9,11 @@ async def save_land_use_results(
     built_percentage: float,
     green_percentage: float,
     open_percentage:  float,
+    road_percentage:  float,
     built_m2:          float,
     green_m2:          float,
     open_m2:           float,
+    road_m2:           float,
     mask_path:        str,
 ) -> None:
     try:
@@ -20,9 +22,11 @@ async def save_land_use_results(
             "built_percentage": built_percentage,
             "green_percentage": green_percentage,
             "open_percentage":  open_percentage,
+            "road_percentage":  road_percentage,
             "built_m2":          built_m2,
             "green_m2":          green_m2,
             "open_m2":           open_m2,
+            "road_m2":           road_m2,
             "mask_path":        mask_path,
         }).execute()
         logger.info(f"land_use_results saved for image {image_id}")

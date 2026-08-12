@@ -187,22 +187,6 @@ async def upload_file(contents: bytes, filename: str, content_type: str) -> str:
         logger.error(f"upload_file error: {str(e)}")
         raise
 
-async def upload_model_output(contents: bytes, image_id: str, model_name: str) -> str:
-    """
-    رفع صورة output لكل موديل
-    model_name: original / yolo / sam / segformer / unet / kbs
-    """
-    try:
-        path = f"outputs/{image_id}/{model_name}.png"
-        supabase.storage.from_(BUCKET).upload(
-            path=path,
-            file=contents,
-            file_options={"content-type": "image/png"}
-        )
-        return path
-    except Exception as e:
-        logger.error(f"upload_model_output error: {str(e)}")
-        raise
 
 
 async def delete_file(image_path: str) -> None:

@@ -64,8 +64,6 @@ def run_land_use(image_raw: np.ndarray) -> dict:
         "green_percentage":  result.class_stats.get("Green",    0.0),
         "open_percentage":   result.class_stats.get("Open",     0.0),
         "road_percentage":   result.class_stats.get("Road",     0.0),
-        "image_shape":       result.image_shape,
-        "inference_time_ms": result.inference_time_ms,
     }
 
 
@@ -175,6 +173,7 @@ def compute_land_use_areas(
     built_percentage: float,
     green_percentage: float,
     open_percentage:  float,
+    road_percentage:  float,
     gsd:             float,
 ) -> dict:
     """
@@ -190,4 +189,6 @@ def compute_land_use_areas(
         "built_m2": round((built_percentage / 100) * total_pixels * pixel_area_m2, 2),
         "green_m2": round((green_percentage / 100) * total_pixels * pixel_area_m2, 2),
         "open_m2":  round((open_percentage  / 100) * total_pixels * pixel_area_m2, 2),
+        "road_m2":  round((road_percentage  / 100) * total_pixels * pixel_area_m2, 2),
+
     }

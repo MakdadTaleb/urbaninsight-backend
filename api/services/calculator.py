@@ -151,3 +151,39 @@ def compute_density_metrics(
     )
 
     return metrics
+
+# M2_PER_PERSON_BY_FUNCTION — كثافة سكانية حسب وظيفة المبنى
+# المباني غير السكنية تحتاج مساحة أكبر لكل شخص (أو لا تُحسب)
+M2_PER_PERSON_BY_FUNCTION: dict = {
+    "residential":   25.0,   # سكني — المعيار الأساسي
+    "unknown":       25.0,   # افتراضي — نعتبره سكني
+    None:            25.0,   # بدون تصنيف — افتراضي سكني
+    "commercial":    50.0,   # تجاري — عمال وزوار
+    "governmental":  80.0,   # حكومي — موظفون فقط
+    "educational":   10.0,   # تعليمي — طلاب + كادر (كثيف)
+    "medical":       30.0,   # طبي — مرضى + طاقم
+    "religious":    150.0,   # ديني — زوار متقطعون
+    "industrial":   200.0,   # صناعي — عمال قليلون نسبياً
+    "recreational": 100.0,   # ترفيهي — زوار
+}
+
+
+def compute_building_population(
+    footprint_area_m2: float,
+    floors:            int,
+    function:          str = None,
+) -> int:
+    """
+    يحسب عدد السكان / المستخدمين المقدّر لمبنى واحد.
+    يأخذ وظيفة المبنى بالاعتبار لاختيار m²/person المناسب.
+    """
+    if not footprint_area_m2 or footprint_area_m2 <= 0:
+        return 0
+
+    m2_per_person = M2_PER_PERSON_BY_FUNCTION.get(
+        function,
+        M2_PER_PERSON_BY_FUNCTION[None],  # افتراضي 25م²
+    )
+
+    floor_area = footprint_area_m2 * (floors or DEFAULT_FLOORS)
+    return max(0, int(floor_area / m2_per_person))
