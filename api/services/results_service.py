@@ -140,16 +140,16 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             "far":                   metrics_raw.get("FAR"),
             "population_estimate":   metrics_raw.get("population_estimate"),
             "function_distribution": metrics_raw.get("function_distribution"),
-            "population_heatmap_url":(
-                get_signed_url(
-                    metrics_raw["population_heatmap_path"],
-                    expires_in=SIGNED_URL_TTL,
-                )
-                if metrics_raw.get("population_heatmap_path")
-                else None
-    ),
+            
         }
-
+        population_heatmap_url = (
+            get_signed_url(
+                metrics_raw["population_heatmap_path"],
+                expires_in=SIGNED_URL_TTL,
+            )
+            if metrics_raw.get("population_heatmap_path")
+                        else None
+            )
         raw_text = metrics_raw.get("textual_analysis")
         if raw_text:
             try:
@@ -177,6 +177,7 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
         "land_use":               land_use,
         "density":                density,
         "textual_analysis":       textual_analysis,
+        "population_heatmap_url": population_heatmap_url,
         "total_buildings":        len(buildings),
         "has_hitl_issues":        issues_data["pending"] > 0,
         "issues":                 IssueListResponse(**issues_data)

@@ -41,7 +41,6 @@ class DensityResult(BaseModel):
     avg_floors:             Optional[float]
     total_floor_area_m2:    Optional[float]
     far:                    Optional[float]
-    population_estimate:    Optional[int]
     function_distribution:  Optional[Dict[str, Any]]
 
 
@@ -54,14 +53,15 @@ class TextualAnalysis(BaseModel):
 
 
 class ImageResultsResponse(BaseModel):
-    image_id:           str
-    location_name:      Optional[str] = None
-    status:             str
-    buildings_geojson_url: Optional[str]   # FeatureCollection كل المباني
-    buildings:          List[BuildingResult]
-    land_use:           Optional[LandUseResult]
-    density:            Optional[DensityResult]
-    textual_analysis:   Optional[TextualAnalysis]
-    total_buildings:    int
-    has_hitl_issues:    bool
-    issues :            IssueListResponse
+    image_id:               str
+    location_name:          Optional[str] = None
+    status:                 str
+    buildings_geojson_url:  Optional[str]   
+    buildings:              List[BuildingResult]
+    land_use:               Optional[LandUseResult]
+    density:                Optional[DensityResult]
+    textual_analysis:       Optional[TextualAnalysis]
+    population_heatmap_url: Optional[str]
+    total_buildings:        int
+    has_hitl_issues:        bool
+    issues :                IssueListResponse
