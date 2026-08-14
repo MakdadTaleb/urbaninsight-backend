@@ -1,7 +1,10 @@
 import asyncio
 import logging
 
+import numpy as np
+
 from api.services.analysis import (
+    _prepare_meta_only,
     _prepare_pipeline_data,
     _save_hitl_issues,
     collect_hitl_issues,
@@ -17,13 +20,19 @@ from repositories.images_repository import update_image_status
 logger = logging.getLogger(__name__)
 
 
-async def process_image(image_id: str) -> None:
-    """Run the complete image-analysis pipeline for one uploaded GeoTIFF."""
+async def process_image(
+    image_id:    str,
+    image_array: np.ndarray | None  = None,
+) -> None:
     try:
-        await update_image_status(image_id, "processing", progress=5, stage="preparing data")
+        await update_image_status(image_id, "processing", progress=10)
 
-        # raw GeoTIFF bytes, decoded numpy image, and geospatial metadata.
-        image_array, meta = await _prepare_pipeline_data(image_id)
+        if  image_array is not None:
+            # الحالة 1 — metadata كانت كاملة، البيانات ممررة من الذاكرة
+            meta = await _prepare_meta_only(image_id)
+        else:
+            # الحالة 2 — HITL أو Retry، ننزّل من Storage
+            image_array, meta = await _prepare_pipeline_data(image_id)
 
         # FR-2/3 needs the original GeoTIFF bytes, while FR-4 needs the numpy array.
  

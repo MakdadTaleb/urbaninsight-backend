@@ -205,7 +205,6 @@ async def run_shadow_and_height(
     return buildings
 
 
-
 async def run_function_classification(
     image_id: str,
     buildings: list,
@@ -257,8 +256,6 @@ async def run_function_classification(
     return buildings
 
 
-
-
 async def run_density_metrics(
     image_id:        str,
     buildings:       list,
@@ -295,7 +292,6 @@ async def run_density_metrics(
     )
 
     return metrics
-
 
 
 async def run_llm_analysis(
@@ -358,6 +354,26 @@ async def _prepare_pipeline_data(image_id: str) -> tuple[bytes, np.ndarray, dict
     }
     return image_array, meta
 
+
+async def _prepare_meta_only(image_id: str) -> dict:
+    """
+    يجلب الـ meta من DB فقط بدون تنزيل الملف.
+    يُستخدم عندما تكون image_bytes و image_array ممررة مباشرة.
+    """
+    image = await get_image_by_id_internal(image_id)
+    if not image:
+        raise Exception(f"Image {image_id} not found")
+
+    return {
+        "gsd":                    image["gsd"],
+        "crs":                    image["crs"],
+        "transform":              Affine(*image["transform"]),
+        "sun_azimuth":            image.get("sun_azimuth"),
+        "sun_elevation":          image.get("sun_elevation"),
+        "skip_height_estimation": image.get("skip_height_estimation", False),
+    }
+
+
 def _percentile_normalize(img: np.ndarray) -> np.ndarray:
     """float32 خام → uint8 مع استثناء nodata."""
     if img.dtype == np.uint8:
@@ -372,6 +388,7 @@ def _percentile_normalize(img: np.ndarray) -> np.ndarray:
         p2, p98 = np.percentile(nonzero, (2, 98))
         out[:, :, i] = np.clip((band - p2) / max(p98 - p2, 1e-6) * 255, 0, 255)
     return out.astype(np.uint8)
+
 
 async def _save_hitl_issues(image_id: str, issues: list) -> None:
 
