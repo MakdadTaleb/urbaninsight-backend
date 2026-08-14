@@ -23,7 +23,7 @@ async def upload_geotiff(contents: bytes, filename: str, user_id: str) -> str:
             supabase.storage.from_(BUCKET).upload(
                 path=path,
                 file=contents,
-                file_options={"content-type": "image/tiff"}
+                file_options={"content-type": "image/tiff" , "upsert": "true"}
             )
 
         await asyncio.to_thread(_do_upload)
@@ -157,7 +157,7 @@ async def upload_pdf(contents: bytes, report_id: str) -> str:
         supabase.storage.from_(BUCKET).upload(
             path=path,
             file=contents,
-            file_options={"content-type": "application/pdf"}
+            file_options={"content-type": "application/pdf", "upsert": "true"}
         )
         return path
     except Exception as e:
@@ -180,7 +180,7 @@ async def upload_file(contents: bytes, filename: str, content_type: str) -> str:
         supabase.storage.from_(BUCKET).upload(
             path=f"outputs/{filename}",
             file=contents,
-            file_options={"content-type": content_type}
+            file_options={"content-type": content_type, "upsert": "true"}
         )
         return f"outputs/{filename}"
     except Exception as e:
@@ -198,7 +198,7 @@ async def upload_geojson(path: str, contents: bytes) -> str:
         supabase.storage.from_(BUCKET).upload(
             path=path,
             file=contents,
-            file_options={"content-type": "application/geo+json"}
+            file_options={"content-type": "application/geo+json", "upsert": "true"}
         )
         return path
     except Exception as e:
@@ -257,7 +257,7 @@ async def upload_thumbnail(thumbnail_bytes: bytes, image_id: str) -> str:
     supabase.storage.from_(BUCKET).upload(
         path       = path,
         file       = thumbnail_bytes,
-        file_options = {"content-type": "image/jpeg"}
+        file_options = {"content-type": "image/jpeg", "upsert": "true"}
     )
     return path
 

@@ -72,7 +72,11 @@ async def get_image_results(image_id: str, user_id: str) -> dict:
             # FR-5
             "height_m":              height_data.get("height"),
             "floors":                height_data.get("floors"),
-            "shadow_status":         height_data.get("status"),
+            "shadow_status": height_data.get("status") or (
+                "no_shadow_found"       
+                if not height_data      
+                else None
+            ),
             "height_confidence":     height_data.get("confidence_level"),
             # FR-6
             "function":              func_data.get("function"),
