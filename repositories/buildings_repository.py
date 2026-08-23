@@ -217,3 +217,65 @@ async def insert_building_functions_batch(functions: list) -> None:
     except Exception as e:
         logger.error(f"insert_building_functions_batch error: {e}")
         raise
+
+
+async def _fetch_heights_map(height_building_ids: list) -> dict:
+    """
+    يجلب ارتفاعات المباني دفعة واحدة (batch) بدل استعلام لكل مبنى.
+    """
+    try:
+        heights_map = {}
+        if height_building_ids:
+            heights_resp = (
+                supabase.table("building_heights")
+                .select("building_id, height")
+                .in_("building_id", height_building_ids)
+                .execute()
+            )
+            heights_map = {
+                h["building_id"]: h["height"] for h in (heights_resp.data or [])
+            }
+        return heights_map
+ 
+    except Exception as e:
+        logger.warning(f"get_image_issues: failed to fetch heights batch | {e}")
+        return {}
+
+
+async def _fetch_functions_map(function_building_ids: list) -> dict:
+    """
+    يجلب تصنيفات وظائف المباني دفعة واحدة (batch) بدل استعلام لكل مبنى.
+    """
+    try:
+        functions_map = {}
+        if function_building_ids:
+            functions_resp = (
+                supabase.table("building_functions")
+                .select("building_id, function")
+                .in_("building_id", function_building_ids)
+                .execute()
+            )
+            functions_map = {
+                f["building_id"]: f["function"] for f in (functions_resp.data or [])
+            }
+        return functions_map
+ 
+    except Exception as e:
+        logger.warning(f"get_image_issues: failed to fetch functions batch | {e}")
+        return {}
+
+def _fetch_buildings_raw_sync(image_id: str) -> list:
+    """
+    يجلب المباني الخام مع heights و functions بـ join.
+    """
+    return (
+        supabase.table("buildings")
+        .select(
+            "id,centroid_lat, centroid_lng, footprint_area, population_estimate, "
+            "shape_ratio, detection_confidence, mask_path, "
+            "building_heights(height, floors, status, confidence_level), "
+            "building_functions(function, classification_reason, match_distance_m)"
+        )
+        .eq("image_id", image_id)
+        .execute()
+    ).data or []

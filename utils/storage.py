@@ -216,6 +216,27 @@ def get_signed_url(path: str, expires_in: int = 3600) -> str:
     )
     return response["signedURL"]
 
+
+def get_signed_urls_batch(paths: list[str], expires_in: int = 86400) -> dict[str, str]:
+    """
+    يولّد signed URLs لعدة ملفات بطلب واحد بدل N طلبات منفصلة.
+    بيرجع dict: path -> signed_url
+    """
+    if not paths:
+        return {}
+
+    response = supabase.storage.from_(BUCKET).create_signed_urls(
+        paths=paths,
+        expires_in=expires_in,
+    )
+
+    # الاستجابة عبارة عن list من dicts فيها path و signedURL (أو error لو فشل)
+    url_map = {}
+    for item in response:
+        if item.get("signedURL"):
+            url_map[item["path"]] = item["signedURL"]
+    return url_map
+
 def geotiff_to_rgb_thumbnail(
     image_raw: np.ndarray,
     max_size:  int = 800,

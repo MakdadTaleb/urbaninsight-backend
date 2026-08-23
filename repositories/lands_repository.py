@@ -33,3 +33,16 @@ async def save_land_use_results(
     except Exception as e:
         logger.error(f"save_land_use_results error: {e}")
         raise
+
+
+def _fetch_land_use_raw_sync(image_id: str):
+    """
+    يجلب بيانات land use الخام لصورة معينة.
+    """
+    return (
+        supabase.table("land_use_results")
+        .select("*")
+        .eq("image_id", image_id)
+        .maybe_single()
+        .execute()
+    ).data

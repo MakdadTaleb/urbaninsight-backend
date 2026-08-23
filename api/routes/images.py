@@ -11,7 +11,7 @@ from api.services.image_upload_service import handle_image_upload, handle_metada
 from api.services.report_service import create_report
 from api.services.report_service import create_report
 from api.services.run_pipeline import process_image
-from utils.storage import delete_file, get_signed_url
+from utils.storage import delete_file, get_signed_url, get_signed_urls_batch
 from utils.supabase_client import supabase
 from api.schemas.image import (
     BulkDeleteRequest, BulkDeleteResponse, ImageListItem, ImageUploadResponse, 
@@ -87,23 +87,13 @@ async def skip_height_estimation(
 # GET /api/images — قائمة صور المستخدم
 # ============================================================
 
-
-
 @router.get("", response_model=ImageListResponse)
 async def get_images(
-    status:  Optional[str] = None,         # ?status=completed
-    sort_by: str           = "created_at", # ?sort_by=captured_at
-    order:   str           = "desc",       # ?order=asc
+    status:  Optional[str] = None,
+    sort_by: str           = "created_at",
+    order:   str            = "desc",
     user=Depends(get_current_user),
 ) -> ImageListResponse:
-
-    
-    """
-    يجلب قائمة صور المستخدم مع دعم الفلترة والترتيب.
-    - status: completed | processing | needs_review | failed
-    - sort_by: created_at | captured_at | location_name
-    - order : desc | asc
-    """
 
     images = await get_user_images_filtered(
         user_id = user.id,
@@ -112,23 +102,26 @@ async def get_images(
         order   = order,
     )
 
+    # اجمع كل الـ paths الموجودة بطلب واحد
+    thumbnail_paths = [
+        img["thumbnail_path"] for img in images
+        if img.get("thumbnail_path")
+    ]
+    signed_urls = get_signed_urls_batch(thumbnail_paths, expires_in=86400)
+
     items = []
     for img in images:
+        path = img.get("thumbnail_path")
         items.append(ImageListItem(
             id            = img["id"],
             status        = img["status"],
             location_name = img.get("location_name"),
-            image_url     = (
-                get_signed_url(img["thumbnail_path"], expires_in=86400)
-                if img.get("thumbnail_path") else None
-            ),
-            gsd         = img.get("gsd"),
-            captured_at = img.get("captured_at"),
-            created_at  = img.get("created_at"),
+            image_url     = signed_urls.get(path) if path else None,
+            gsd           = img.get("gsd"),
+            captured_at   = img.get("captured_at"),
+            created_at    = img.get("created_at"),
         ))
     return ImageListResponse(images=items)
-
-
 
 @router.get("/{image_id}/status/stream")
 async def stream_status(image_id: str, user=Depends(get_current_user)):
@@ -334,21 +327,25 @@ async def search_images(
 
     images = await search_user_images(user.id, q.strip())
 
-    items = [
-        ImageListItem(
+    thumbnail_paths = [
+            img["thumbnail_path"] for img in images
+            if img.get("thumbnail_path")
+        ]
+    signed_urls = get_signed_urls_batch(thumbnail_paths, expires_in=86400)
+    
+    items = []
+    for img in images:
+        path = img.get("thumbnail_path")
+        items.append(ImageListItem(
             id            = img["id"],
             status        = img["status"],
             location_name = img.get("location_name"),
-            image_url     = (
-                get_signed_url(img["thumbnail_path"], expires_in=86400)
-                if img.get("thumbnail_path") else None
-            ),
-            gsd         = img.get("gsd"),
-            captured_at = img.get("captured_at"),
-            created_at  = img.get("created_at"),
-        )
-        for img in images
-    ]
+            image_url     = signed_urls.get(path) if path else None,
+            gsd           = img.get("gsd"),
+            captured_at   = img.get("captured_at"),
+            created_at    = img.get("created_at"),
+        ))
+
     return ImageListResponse(images=items)
 
 

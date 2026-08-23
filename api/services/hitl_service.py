@@ -7,7 +7,10 @@ from __future__ import annotations
 import logging
 import math
 from typing import Optional
-from repositories.buildings_repository import delete_building
+from repositories.buildings_repository import _fetch_functions_map, _fetch_heights_map, delete_building
+from repositories.issues_repository import _fetch_issues_raw
+from repositories.ownership import _check_image_ownership
+from utils.issues import _build_issues_list, _count_issue_statuses, _extract_building_ids_by_type
 from utils.supabase_client import supabase
 from api.services.analysis import (
     run_density_metrics,
@@ -23,126 +26,31 @@ FLOOR_HEIGHT_M = 3.0
 # GET issues
 # ─────────────────────────────────────────────────────────
 
-async def get_image_issues(image_id: str, user_id: str) -> dict:
+async def get_image_issues(image_id: str, user_id: str, skip_ownership_check: bool = False) -> dict:
     """
     يجلب كل HITL issues لصورة معينة مع بيانات المبنى لكل issue.
     يتحقق من ownership.
     """
-    try:
-        # تحقق من ownership
-        image_resp = (
-            supabase.table("images")
-            .select("id, user_id, status")
-            .eq("id", image_id)
-            .single()
-            .execute()
-        )
-        if not image_resp or not image_resp.data:
-            raise ValueError(f"Image {image_id} not found")
-        if image_resp.data["user_id"] != user_id:
-            raise PermissionError("Access denied")
-
-    except ValueError:
-        raise
-    except PermissionError:
-        raise
-    except Exception as e:
-        logger.error(f"get_image_issues: ownership check failed | {e}")
-        raise ValueError(f"Failed to verify image ownership: {e}")
-
-    try:
-        # جلب الـ issues مع بيانات المبنى
-        issues_resp = (
-            supabase.table("hitl_issues")
-            .select(
-                "id, fr, type, status, building_id, resolution_value, "
-                "buildings(centroid_lat, centroid_lng, detection_confidence)"
-            )
-            .eq("image_id", image_id)
-            .order("created_at")
-            .execute()
-        )
-        issues_raw = issues_resp.data or []
-
-    except Exception as e:
-        logger.error(f"get_image_issues: failed to fetch issues | image={image_id} | {e}")
-        raise RuntimeError(f"Failed to fetch HITL issues: {e}")
-
-    issues = []
-    for i in issues_raw:
-        try:
-            building   = i.get("buildings") or {}
-            resolution = i.get("resolution_value") or {}
-
-            issue = {
-                "issue_id":    i["id"],
-                "fr":          i["fr"],
-                "type":        i["type"],
-                "status":      i["status"],
-                "building_id": i["building_id"],
-                "centroid_lat": building.get("centroid_lat"),
-                "centroid_lng": building.get("centroid_lng"),
-            }
-
-            # بيانات إضافية حسب النوع
-            if i["type"] == "low_detection_confidence":
-                issue["detection_confidence"] = building.get("detection_confidence")
-
-            elif i["type"] in ("implausible_height", "no_shadow_found"):
-                try:
-                    height_resp = (
-                        supabase.table("building_heights")
-                        .select("height")
-                        .eq("building_id", i["building_id"])
-                        .maybe_single()
-                        .execute()
-                    )
-                    issue["current_height_m"] = (
-                        height_resp.data.get("height")
-                        if height_resp and height_resp.data
-                        else None
-                    )
-                except Exception as e:
-                    logger.warning(f"get_image_issues: failed to fetch height for building {i['building_id']} | {e}")
-                    issue["current_height_m"] = None
-
-            elif i["type"] == "ambiguous_shadow":
-                issue["shadow_candidates"] = resolution.get("candidates", [])
-
-            elif i["type"] == "no_function_data":
-                try:
-                    func_resp = (
-                        supabase.table("building_functions")
-                        .select("function")
-                        .eq("building_id", i["building_id"])
-                        .maybe_single()
-                        .execute()
-                    )
-                    issue["current_function"] = (
-                        func_resp.data.get("function")
-                        if func_resp and func_resp.data
-                        else None
-                    )
-                except Exception as e:
-                    logger.warning(f"get_image_issues: failed to fetch function for building {i['building_id']} | {e}")
-                    issue["current_function"] = None
-
-            issues.append(issue)
-
-        except Exception as e:
-            logger.error(f"get_image_issues: failed to process issue {i.get('id')} | {e}")
-            continue  # نكمل باقي الـ issues بدل ما نوقف كل شيء
-
-    pending  = sum(1 for i in issues if i["status"] == "pending")
-    resolved = sum(1 for i in issues if i["status"] == "resolved")
-    ignored  = sum(1 for i in issues if i["status"] == "ignored")
-
+    if not skip_ownership_check:
+        await _check_image_ownership(image_id, user_id)
+ 
+    issues_raw = await _fetch_issues_raw(image_id)
+ 
+    height_building_ids, function_building_ids = _extract_building_ids_by_type(issues_raw)
+ 
+    heights_map = await _fetch_heights_map(height_building_ids)
+    functions_map = await _fetch_functions_map(function_building_ids)
+ 
+    issues = _build_issues_list(issues_raw, heights_map, functions_map)
+ 
+    pending, resolved, ignored = _count_issue_statuses(issues)
+ 
     logger.info(
         f"get_image_issues: image={image_id} | "
         f"total={len(issues)} | pending={pending} | "
         f"resolved={resolved} | ignored={ignored}"
     )
-
+ 
     return {
         "image_id": image_id,
         "total":    len(issues),
@@ -151,7 +59,6 @@ async def get_image_issues(image_id: str, user_id: str) -> dict:
         "ignored":  ignored,
         "issues":   issues,
     }
-
 
 # ─────────────────────────────────────────────────────────
 # RESOLVE — دالة واحدة تعالج كل الأنواع

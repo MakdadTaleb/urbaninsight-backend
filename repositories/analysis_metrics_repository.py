@@ -42,7 +42,21 @@ async def get_analysis_metrics(image_id: str) -> Optional[dict]:
     except Exception as e:
         logger.error(f"get_analysis_metrics error: {e}")
         return None
-    
+
+def _fetch_metrics_raw_sync(image_id: str):
+    """
+    يجلب بيانات analysis metrics الخام لصورة معينة.
+    """
+    try:
+        return (
+            supabase.table("analysis_metrics")
+            .select("*")
+            .eq("image_id", image_id)
+            .maybe_single()
+            .execute()
+        ).data
+    except Exception:
+        return None
 
 async def save_textual_analysis(
     image_id: str,
