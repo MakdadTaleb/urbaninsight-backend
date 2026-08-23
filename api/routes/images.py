@@ -15,10 +15,10 @@ from utils.storage import delete_file, get_signed_url, get_signed_urls_batch
 from utils.supabase_client import supabase
 from api.schemas.image import (
     BulkDeleteRequest, BulkDeleteResponse, ImageListItem, ImageUploadResponse, 
-    ImageListResponse, MetadataManualRequest, MetadataSkipRequest, UpdateLocationName
+    ImageListResponse, MetadataManualRequest, MetadataSkipRequest, PaginatedImageListResponse, UpdateLocationName
 )
 from repositories.images_repository import (
-     get_user_images, get_image_by_id, search_user_images, update_image_status
+     get_user_images, get_image_by_id, get_user_images_paginated, search_user_images, update_image_status
 )
 from api.services.image_upload_service import (
     handle_metadata_manual,
@@ -122,6 +122,61 @@ async def get_images(
             created_at    = img.get("created_at"),
         ))
     return ImageListResponse(images=items)
+
+
+@router.get("/paginated", response_model=PaginatedImageListResponse)
+async def get_images_paginated(
+    page:    int           = 1,
+    limit:   int           = 12,
+    status:  Optional[str] = None,
+    sort_by: str           = "created_at",
+    order:   str           = "desc",
+    user=Depends(get_current_user),
+) -> PaginatedImageListResponse:
+    """
+    GET /api/images/paginated?page=1&limit=12
+    GET /api/images/paginated?page=2&limit=12&status=completed
+    GET /api/images/paginated?page=1&limit=12&sort_by=captured_at&order=asc
+    """
+    result = await get_user_images_paginated(
+        user_id = user.id,
+        status  = status,
+        sort_by = sort_by,
+        order   = order,
+        page    = page,
+        limit   = limit,
+    )
+
+    thumbnail_paths = [
+        img["thumbnail_path"]
+        for img in result["items"]
+        if img.get("thumbnail_path")
+    ]
+    signed_urls = get_signed_urls_batch(thumbnail_paths, expires_in=86400)
+
+    items = []
+    for img in result["items"]:
+        path = img.get("thumbnail_path")
+        items.append(ImageListItem(
+            id            = img["id"],
+            status        = img["status"],
+            location_name = img.get("location_name"),
+            image_url     = signed_urls.get(path) if path else None,
+            gsd           = img.get("gsd"),
+            captured_at   = img.get("captured_at"),
+            created_at    = img.get("created_at"),
+        ))
+
+    return PaginatedImageListResponse(
+        items       = items,
+        total       = result["total"],
+        page        = result["page"],
+        limit       = result["limit"],
+        total_pages = result["total_pages"],
+        has_next    = result["has_next"],
+        has_prev    = result["has_prev"],
+    )
+
 
 @router.get("/{image_id}/status/stream")
 async def stream_status(image_id: str, user=Depends(get_current_user)):
@@ -327,20 +382,13 @@ async def search_images(
 
     images = await search_user_images(user.id, q.strip())
 
-    thumbnail_paths = [
-            img["thumbnail_path"] for img in images
-            if img.get("thumbnail_path")
-        ]
-    signed_urls = get_signed_urls_batch(thumbnail_paths, expires_in=86400)
-    
     items = []
     for img in images:
-        path = img.get("thumbnail_path")
         items.append(ImageListItem(
             id            = img["id"],
             status        = img["status"],
             location_name = img.get("location_name"),
-            image_url     = signed_urls.get(path) if path else None,
+            image_url     = None,    
             gsd           = img.get("gsd"),
             captured_at   = img.get("captured_at"),
             created_at    = img.get("created_at"),

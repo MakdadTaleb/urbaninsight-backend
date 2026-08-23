@@ -65,3 +65,12 @@ class BulkDeleteResponse(BaseModel):
     deleted:  List[str]   # نجح حذفها
     failed:   List[str]   # فشل أو processing
     errors:   List[str]   # سبب الفشل
+
+class PaginatedImageListResponse(BaseModel):
+    items:       List[ImageListItem]
+    total:       int
+    page:        int
+    limit:       int
+    total_pages: int
+    has_next:    bool
+    has_prev:    bool
