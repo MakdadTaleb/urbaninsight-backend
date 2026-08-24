@@ -104,6 +104,14 @@ class ModelManager:
     def _resolve_device(device: str) -> torch.device:
         if device == "auto":
             return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        
+        # ← جديد: تحقق أن CUDA متوفر قبل استخدامه
+        if device == "cuda" and not torch.cuda.is_available():
+            logger.warning(
+                "CUDA requested but not available — falling back to CPU"
+            )
+            return torch.device("cpu")
+        
         return torch.device(device)
 
     @staticmethod

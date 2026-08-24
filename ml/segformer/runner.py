@@ -19,8 +19,6 @@ from utils.polygon_simplifiction import _simplify_polygon_geometry , _get_epsilo
 
 logger = logging.getLogger(__name__)
 
-WEIGHTS_PATH = "models/segfromerB2-land_cover-FR4.pth"
-
 # ── Lazy init — نفس نمط YOLO runner ─────────────────────────
 _manager:  Optional[ModelManager]       = None
 _pipeline: Optional[SegmentationPipeline] = None
