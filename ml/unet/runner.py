@@ -11,6 +11,7 @@ from typing import Optional
 
 import numpy as np
 
+from config import get_ml_config
 from ml.unet.pipeline import ShadowPipeline, ShadowResult, UNetModelManager
 
 logger = logging.getLogger(__name__)
@@ -19,11 +20,15 @@ logger = logging.getLogger(__name__)
 _manager:  Optional[UNetModelManager] = None
 _pipeline: Optional[ShadowPipeline]   = None
 
+cfg = get_ml_config()
 
 def get_pipeline() -> ShadowPipeline:
     global _manager, _pipeline
     if _pipeline is None:
-        _manager  = UNetModelManager(device="cpu")
+        _manager  = UNetModelManager(
+            weights_path = cfg.unet_weights_path,
+            device       = cfg.unet_device,
+        )
         _pipeline = ShadowPipeline(_manager)
         logger.info("FSDNet shadow pipeline ready")
     return _pipeline

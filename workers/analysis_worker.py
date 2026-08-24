@@ -3,11 +3,15 @@ import asyncio
 import os
 import logging
 import sys
+from config import get_app_config
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 logger = logging.getLogger(__name__)
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+cfg = get_app_config()
+
+REDIS_URL = cfg.redis_url
 
 celery_app = Celery(
     "urbaninsight",

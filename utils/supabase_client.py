@@ -4,10 +4,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
+from config import get_app_config
+cfg = get_app_config()
 
-if not SUPABASE_URL or not SUPABASE_KEY:
+SUPABASE_KEY = cfg.supabase_service_key
+
+if not cfg.supabase_url or not SUPABASE_KEY:
     raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in .env")
 
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase: Client = create_client(cfg.supabase_url, SUPABASE_KEY)

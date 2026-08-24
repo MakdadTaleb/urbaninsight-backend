@@ -8,8 +8,12 @@ from io import BytesIO
 import asyncio
 import json
 import httpx
+from config import get_app_config
 
-BUCKET = os.getenv("STORAGE_BUCKET", "urbaninsight-images")
+
+cfg = get_app_config()
+
+BUCKET = cfg.storage_bucket
 
 logger = logging.getLogger(__name__)
 

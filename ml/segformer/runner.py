@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 
+from config import get_ml_config
 from ml.segformer.pipeline import (
     IGNORE_INDEX,
     InferenceConfig,
@@ -24,23 +25,24 @@ WEIGHTS_PATH = "models/segfromerB2-land_cover-FR4.pth"
 _manager:  Optional[ModelManager]       = None
 _pipeline: Optional[SegmentationPipeline] = None
 
+cfg = get_ml_config()
 
 def get_pipeline() -> SegmentationPipeline:
     global _manager, _pipeline
     if _pipeline is None:
         _manager = ModelManager(
-            model_path=WEIGHTS_PATH,
-            device="cpu",
-            dtype="float32",
-            warmup=True,
+            model_path = cfg.segformer_weights_path,
+            device     = cfg.segformer_device,
+            dtype      = cfg.segformer_dtype,
+            warmup     = True,
         )
-        cfg = InferenceConfig(
-            tile_size=512,
-            stride=256,
-            batch_size=8,
-            use_tta=False,
+        inference_cfg = InferenceConfig(
+            tile_size  = cfg.segformer_tile_size,
+            stride     = cfg.segformer_stride,
+            batch_size = cfg.segformer_batch_size,
+            use_tta    = False,
         )
-        _pipeline = SegmentationPipeline(_manager, cfg)
+        _pipeline = SegmentationPipeline(_manager, inference_cfg)
         logger.info("SegFormer land-cover pipeline ready")
     return _pipeline
 

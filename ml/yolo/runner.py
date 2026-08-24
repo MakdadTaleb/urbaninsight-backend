@@ -4,31 +4,33 @@ import cv2
 import numpy as np
 from typing import Optional
 
+from config import get_ml_config
 from ml.yolo.pipeline import UrbanInsightPipeline
 from ml.yolo.merge import merge_detections
 from ml.yolo.polygon_regularizer import regularize_building_polygon
 
 logger = logging.getLogger(__name__)
 
-CONF_THRESHOLD    = 0.25
-HITL_THRESHOLD    = 0.40
-WEIGHTS_PATH      = "models/yolo-seg8-building-detection-FR3&4.pt"
-MERGE_THRESHOLD = 0.15
-
 # تحميل الموديل مرة واحدة عند بدء الـ worker
 _pipeline: Optional[UrbanInsightPipeline] = None
 
+
+cfg = get_ml_config()
+
+CONF_THRESHOLD  = cfg.yolo_conf_threshold
+HITL_THRESHOLD  = cfg.yolo_hitl_threshold
+MERGE_THRESHOLD = cfg.yolo_merge_threshold
 
 def get_pipeline() -> UrbanInsightPipeline:
     global _pipeline
     if _pipeline is None:
         _pipeline = UrbanInsightPipeline(
-            weights_path   = WEIGHTS_PATH,
-            tile_size      = 640,
-            overlap        = 0.25,
-            conf           = CONF_THRESHOLD,
+            weights_path = cfg.yolo_weights_path,
+            tile_size    = cfg.yolo_tile_size,
+            overlap      = cfg.yolo_overlap,
+            conf         = cfg.yolo_conf_threshold,
             color_transfer = True,
-            device         = "cpu",  
+            device       = cfg.yolo_device,
         )
         logger.info("YOLOv8 pipeline loaded")
     return _pipeline

@@ -1,9 +1,3 @@
-"""
-UrbanInsight — FR-9 LLM Urban Analysis
-مسؤولية واحدة: بناء الـ prompt وإرساله لـ Groq API وتحليل الرد.
-لا يعرف شيئاً عن DB أو Storage أو HTTP routes.
-"""
-
 from __future__ import annotations
 
 import json
@@ -14,10 +8,14 @@ from typing import Optional
 
 import httpx
 
+from config import get_app_config
+
 logger = logging.getLogger(__name__)
 
-GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL   = "mixtral-8x7b-32768"
+cfg = get_app_config()
+
+GROQ_API_URL = cfg.groq_api_url
+GROQ_MODEL   = cfg.groq_model
 
 
 @dataclass
@@ -45,6 +43,7 @@ class UrbanAnalysisResult:
     risks_observations:  str
     recommendations:     str
     raw_response:        str
+
 
 URBAN_STANDARDS = """
 معايير دولية للمقارنة (UN-Habitat / WHO):
@@ -101,15 +100,14 @@ def build_prompt(data: UrbanAnalysisInput) -> str:
 
 
 async def call_groq_api(prompt: str) -> str:
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
+    if not cfg.groq_api_key:
         raise ValueError("GROQ_API_KEY not set in environment variables")
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.post(
             GROQ_API_URL,
             headers={
-                "Authorization": f"Bearer {api_key}",
+                "Authorization": f"Bearer {cfg.groq_api_key}",
                 "Content-Type":  "application/json",
             },
             json={
