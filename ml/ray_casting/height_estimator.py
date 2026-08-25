@@ -212,11 +212,6 @@ def estimate_height_from_rays(
 # HITL Status Determination
 # ─────────────────────────────────────────────────────────────
 
-# ── الثوابت (يفترض أنها معرفة في النطاق الأعلى) ──
-MIN_SUN_ELEVATION = 10.0   # درجات
-MIN_HEIGHT_M      = 2.0
-MAX_HEIGHT_M      = 300.0
-
 
 # ═══════════════════════════════════════════════════════════
 # دوال مساعدة داخلية لـ _extract_shadow_candidates
@@ -370,15 +365,14 @@ def determine_shadow_status(
         logger.warning("GSD missing from height_result — skipping ambiguous check")
         return "not_found", None, []
     # ── فحص ambiguous أولاً ──
-    if _should_check_ambiguous(valid, total):
-        candidates = _extract_shadow_candidates(
-            ray_results, gsd, sun_elevation_deg
-        )
-        if candidates:
-            return "ambiguous", "low", candidates
-        else:
-            # الشعاعات فشلت لكن ليس بسبب ظلين واضحين
-            return "not_found", None, []
+    candidates = _extract_shadow_candidates(
+        ray_results, gsd, sun_elevation_deg
+     )   # 1. اعمل كلسترة دايماً، أول شي
+    if candidates:
+        return "ambiguous", "low", candidates       # 2. لقيت ظلين؟ خلص، ambiguous
+
+    if _should_check_ambiguous(valid, total):       # 3. ما لقيت ظلين، بس فحص الفشل
+        return "not_found", None, []
 
     # ── فحص منطقيّة الارتفاع ──
     if not (MIN_HEIGHT_M <= h <= MAX_HEIGHT_M):

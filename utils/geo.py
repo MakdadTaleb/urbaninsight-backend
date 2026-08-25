@@ -1,5 +1,6 @@
 import io
 import logging
+import math
 from typing import Optional
 import httpx
 import numpy as np
@@ -96,20 +97,20 @@ def validate_geotiff(contents: bytes) -> Optional[dict]:
 
 
 def _extract_gsd(src) -> Optional[float]:
-    """
-    يستخرج GSD بالمتر من الـ affine transform.
-    لو CRS جغرافي (درجات) يحوّل لمتر تلقائياً.
-    """
     try:
-        logger.info(f"_extract_gsd: transform={src.transform}")
         pixel_x = abs(src.transform.a)
         pixel_y = abs(src.transform.e)
 
-        logger.info(f"_extract_gsd: transform_a={src.transform.a}, transform_e={src.transform.e}")
-
         if src.crs and src.crs.is_geographic:
-            pixel_x = pixel_x * 111_320
-            pixel_y = pixel_y * 111_320
+            # لازم نعرف خط العرض (latitude) الفعلي للصورة عشان نصحح longitude
+            bounds = src.bounds
+            center_lat = (bounds.top + bounds.bottom) / 2
+
+            meters_per_degree_lat = 111_320
+            meters_per_degree_lon = 111_320 * math.cos(math.radians(center_lat))
+
+            pixel_x = pixel_x * meters_per_degree_lon   # longitude
+            pixel_y = pixel_y * meters_per_degree_lat   # latitude
 
         return round((pixel_x + pixel_y) / 2, 4)
 
