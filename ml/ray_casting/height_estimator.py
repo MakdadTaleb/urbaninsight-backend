@@ -279,7 +279,7 @@ def _extract_shadow_candidates(
     gsd:               float,
     sun_elevation_deg: float,
     cluster_tolerance_m: float = 3.0,
-    min_cluster_ratio:   float = 0.4,   # المجموعة الثانية لازم تكون 30% عالأقل من الأشعة الصالحة
+    min_cluster_ratio:   float = 0.3,   # المجموعة الثانية لازم تكون 30% عالأقل من الأشعة الصالحة
 ) -> List[dict]:
     """
     يستخرج candidates حقيقيين بـ clustering بسيط.

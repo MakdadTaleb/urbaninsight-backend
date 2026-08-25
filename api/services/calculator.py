@@ -152,19 +152,27 @@ def compute_density_metrics(
 
     return metrics
 
-# M2_PER_PERSON_BY_FUNCTION — كثافة سكانية حسب وظيفة المبنى
-# المباني غير السكنية تحتاج مساحة أكبر لكل شخص (أو لا تُحسب)
-M2_PER_PERSON_BY_FUNCTION: dict = {
-    "residential":   25.0,   # سكني — المعيار الأساسي
-    "unknown":       25.0,   # افتراضي — نعتبره سكني
-    None:            25.0,   # بدون تصنيف — افتراضي سكني
-    "commercial":    50.0,   # تجاري — عمال وزوار
-    "governmental":  80.0,   # حكومي — موظفون فقط
-    "educational":   10.0,   # تعليمي — طلاب + كادر (كثيف)
-    "medical":       30.0,   # طبي — مرضى + طاقم
-    "religious":    150.0,   # ديني — زوار متقطعون
-    "industrial":   200.0,   # صناعي — عمال قليلون نسبياً
-    "recreational": 100.0,   # ترفيهي — زوار
+# المباني التي كثافتها السكانية = صفر منطقياً
+ZERO_POPULATION_FUNCTIONS = {
+    "transport",      # مصف سيارات، موقف، محطة وقود
+    "infrastructure", # محطات كهرباء، خزانات مياه
+}
+
+M2_PER_PERSON_BY_FUNCTION = {
+    # ── فئة 1: كثافة حقيقية ──────────────────────
+    "residential":          25.0,
+    "residential_assumed":  25.0,
+    "unknown":              25.0,   # افتراضي سكني
+    "commercial":           50.0,
+    "governmental":         80.0,
+    "educational":          10.0,
+    "medical":              30.0,
+    "religious":           150.0,
+    "industrial":          200.0,
+    "recreational":         80.0,   # مركز رياضي، نادي
+    # ── فئة 2: صفر ───────────────────────────────
+    "transport":             0.0,   # مصف، موقف، محطة
+    "infrastructure":        0.0,
 }
 
 
@@ -174,15 +182,19 @@ def compute_building_population(
     function:          str = None,
 ) -> int:
     """
-    يحسب عدد السكان / المستخدمين المقدّر لمبنى واحد.
-    يأخذ وظيفة المبنى بالاعتبار لاختيار m²/person المناسب.
+    يحسب الكثافة السكانية/الوظيفية لمبنى واحد.
+    المباني من نوع transport وinfrastructure = صفر دائماً.
     """
     if not footprint_area_m2 or footprint_area_m2 <= 0:
         return 0
 
+    # المباني التي لا يسكن أو يعمل فيها أشخاص بشكل دائم
+    if function in ZERO_POPULATION_FUNCTIONS:
+        return 0
+
     m2_per_person = M2_PER_PERSON_BY_FUNCTION.get(
         function,
-        M2_PER_PERSON_BY_FUNCTION[None],  # افتراضي 25م²
+        M2_PER_PERSON_BY_FUNCTION["unknown"],  # افتراضي 25م²
     )
 
     floor_area = footprint_area_m2 * (floors or DEFAULT_FLOORS)
