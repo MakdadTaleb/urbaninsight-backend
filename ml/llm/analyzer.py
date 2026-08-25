@@ -60,6 +60,17 @@ EXPERT_ROLE = """
 تكتب تقريراً رسمياً سيُقدَّم لمجلس بلدي لاتخاذ قرارات تخطيطية.
 """
 
+def _describe_level(value: Optional[float], low: float, high: float) -> str:
+    """يصنف قيمة رقمية إلى مستوى نصي، مع تعامل آمن مع None."""
+    if value is None:
+        return "غير متوفر"
+    if value < low:
+        return "منخفض"
+    if value < high:
+        return "متوسط"
+    return "عالٍ"
+
+
 def build_prompt(data: UrbanAnalysisInput) -> str:
     func_dist = (
         "توزيع الوظائف:\n" + "\n".join(
@@ -70,21 +81,48 @@ def build_prompt(data: UrbanAnalysisInput) -> str:
         else "توزيع الوظائف: غير متوفر بعد"
     )
 
+    height_desc = "غير متوفر" if data.avg_height_m is None else f"{data.avg_height_m}م"
+    height_level = _describe_level(data.avg_height_m, 10, 25)
+
+    built_desc = "غير متوفر" if data.built_percentage is None else f"{data.built_percentage}%"
+    built_level = (
+        "غير متوفر" if data.built_percentage is None
+        else "مرتفعة" if data.built_percentage > 70
+        else "معقولة" if data.built_percentage > 50
+        else "منخفضة"
+    )
+
+    green_desc = "غير متوفر" if data.green_percentage is None else f"{data.green_percentage}%"
+    green_level = (
+        "غير متوفر" if data.green_percentage is None
+        else "حرجة — أقل من الحد الأدنى" if data.green_percentage < 15
+        else "مقبولة" if data.green_percentage < 30
+        else "جيدة"
+    )
+
+    far_desc = "غير متوفر" if data.far is None else f"{data.far}"
+    far_level = (
+        "غير متوفر" if data.far is None
+        else "منخفض" if data.far < 0.5
+        else "مقبول" if data.far < 1.5
+        else "مرتفع"
+    )
+
     return f"""{EXPERT_ROLE}
 
 {URBAN_STANDARDS}
 
 بيانات المنطقة المحللة:
 - إجمالي المباني: {data.total_buildings}
-- متوسط الارتفاع: {data.avg_height_m}م ({"منخفض" if data.avg_height_m < 10 else "متوسط" if data.avg_height_m < 25 else "عالٍ"})
-- متوسط الطوابق: {data.avg_floors}
-- نسبة البناء: {data.built_percentage}% ({"مرتفعة" if data.built_percentage > 70 else "معقولة" if data.built_percentage > 50 else "منخفضة"})
-- المساحات الخضراء: {data.green_percentage}% ({"حرجة — أقل من الحد الأدنى" if data.green_percentage < 15 else "مقبولة" if data.green_percentage < 30 else "جيدة"})
-- FAR: {data.far} ({"منخفض" if data.far < 0.5 else "مقبول" if data.far < 1.5 else "مرتفع"})
+- متوسط الارتفاع: {height_desc} ({height_level})
+- متوسط الطوابق: {data.avg_floors if data.avg_floors is not None else "غير متوفر"}
+- نسبة البناء: {built_desc} ({built_level})
+- المساحات الخضراء: {green_desc} ({green_level})
+- FAR: {far_desc} ({far_level})
 - - السكان المقدّرون: {data.population_estimate} شخص إجمالي في المنطقة (وليس كثافة/هكتار)
 
 قواعد الكتابة:
-- قارن كل رقم بالمعايير الدولية المذكورة
+- قارن كل رقم بالمعايير الدولية المذكورة (تجاهل أي حقل "غير متوفر" ولا تخترع قيمة له)
 - حدد بوضوح: هل الوضع جيد / مقبول / مثير للقلق / حرج
 - التوصيات يجب أن تكون محددة وقابلة للتنفيذ (لا "زيادة الخضرة" بل "إضافة حديقة عامة بحد أدنى 2000م² لكل 500 مبنى")
 - اكتب بأسلوب تقرير رسمي لا مقال أكاديمي
@@ -95,9 +133,8 @@ def build_prompt(data: UrbanAnalysisInput) -> str:
   "density_analysis": "تحليل FAR والكثافة السكانية مقارنةً بالمعايير + حكم واضح",
   "land_use_analysis": "تحليل نسب الاستخدام مقارنةً بمعيار WHO + تأثير على السكان",
   "risks_observations": "اكتب 3 مخاطر كنص مستمر بدون JSON أو قوائم — جملة واحدة لكل خطر مفصولة بنقطة.",
-  "recommendations":    "اكتب 3 توصيات كنص مستمر بدون JSON أو قوائم — جملة واحدة لكل توصية مفصولة بنقطة.",
+  "recommendations":    "اكتب 3 توصيات كنص مستمر بدون JSON أو قوائم — جملة واحدة لكل توصية مفصولة بنقطة."
 }}"""
-
 
 async def call_groq_api(prompt: str) -> str:
     if not cfg.groq_api_key:
@@ -117,6 +154,8 @@ async def call_groq_api(prompt: str) -> str:
                 "response_format": {"type": "json_object"},
             },
         )
+        if response.status_code != 200:
+            logger.error(f"Groq API {response.status_code} | body={response.text} | prompt_preview={prompt[:500]}")
         response.raise_for_status()
 
     data = response.json()

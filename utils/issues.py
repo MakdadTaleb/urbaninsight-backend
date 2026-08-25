@@ -1,3 +1,4 @@
+import json
 import logging
 
 logger = logging.getLogger(__name__)
@@ -32,9 +33,20 @@ def _build_issues_list(issues_raw: list, heights_map: dict, functions_map: dict)
     issues = []
     for i in issues_raw:
         try:
+            
             building   = i.get("buildings") or {}
             resolution = i.get("resolution_value") or {}
- 
+
+             # ── parse resolution_value ──────────────────
+
+            if isinstance(resolution, str):
+                try:
+                    resolution = json.loads(resolution)
+                except (json.JSONDecodeError, TypeError):
+                    resolution = {}
+            elif resolution is None:
+                resolution = {}   
+
             issue = {
                 "issue_id":    i["id"],
                 "fr":          i["fr"],
@@ -44,7 +56,8 @@ def _build_issues_list(issues_raw: list, heights_map: dict, functions_map: dict)
                 "centroid_lat": building.get("centroid_lat"),
                 "centroid_lng": building.get("centroid_lng"),
             }
- 
+
+            
             # بيانات إضافية حسب النوع
             if i["type"] == "low_detection_confidence":
                 issue["detection_confidence"] = building.get("detection_confidence")

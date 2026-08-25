@@ -20,8 +20,8 @@ IssueStatus = Literal["pending", "resolved", "ignored"]
 
 
 class ShadowCandidate(BaseModel):
-    length_m:           float
-    direction_deg:      float
+    ray_count:          int
+    shadow_length_m:    float
     estimated_height_m: float
 
 

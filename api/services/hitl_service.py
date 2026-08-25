@@ -39,6 +39,7 @@ async def get_image_issues(image_id: str, user_id: str, skip_ownership_check: bo
     height_building_ids, function_building_ids = _extract_building_ids_by_type(issues_raw)
  
     heights_map = await _fetch_heights_map(height_building_ids)
+    
     functions_map = await _fetch_functions_map(function_building_ids)
  
     issues = _build_issues_list(issues_raw, heights_map, functions_map)
