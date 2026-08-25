@@ -273,11 +273,13 @@ def _build_candidate(cluster: List[float], sun_elevation_deg: float) -> dict:
 # الدالة الرئيسية: _extract_shadow_candidates
 # ═══════════════════════════════════════════════════════════
 
+
 def _extract_shadow_candidates(
     ray_results:       List[Any],
     gsd:               float,
     sun_elevation_deg: float,
     cluster_tolerance_m: float = 3.0,
+    min_cluster_ratio:   float = 0.3,   # المجموعة الثانية لازم تكون 30% عالأقل من الأشعة الصالحة
 ) -> List[dict]:
     """
     يستخرج candidates حقيقيين بـ clustering بسيط.
@@ -285,16 +287,25 @@ def _extract_shadow_candidates(
     فرضيات:
     - الظلال المتقاربة (<cluster_tolerance_m) تأتي من نفس المصدر.
     - cluster يحتاج شعاعين على الأقل ليُعتبر موثوقاً (ليس ضوضاء).
+    - cluster ثانوي يحتاج نسبة معقولة من إجمالي الأشعة ليُعتبر مصدراً حقيقياً،
+      لا مجرد شعاع شاذ انضم لآخر بالصدفة.
     - نعرض أول مجموعتين فقط (قرار UX).
     """
     lengths_m = _filter_valid_lengths(ray_results, gsd)
 
     if len(lengths_m) < 2:
         return []
-    
+
     clusters = _cluster_lengths(lengths_m, cluster_tolerance_m, min_cluster_size=2)
 
-    # ambiguous حقيقي = مجموعتان أو أكثر موثوقتان
+    # فلترة إضافية: احتفظ فقط بالـ clusters يلي حجمها معقول نسبياً
+    total_valid = len(lengths_m)
+    clusters = [
+        c for c in clusters
+        if len(c) / total_valid >= min_cluster_ratio
+    ]
+
+    # ambiguous حقيقي = مجموعتان أو أكثر موثوقتان وبحجم معقول
     if len(clusters) < 2:
         return []
 
@@ -303,7 +314,6 @@ def _extract_shadow_candidates(
         candidates.append(_build_candidate(cluster, sun_elevation_deg))
 
     return candidates
-
 
 # ═══════════════════════════════════════════════════════════
 # دوال مساعدة داخلية لـ determine_shadow_status
